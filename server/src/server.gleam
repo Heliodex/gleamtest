@@ -5,6 +5,8 @@ import gleam/http/response.{Response}
 import gleam/io
 import gleam/string
 import mist.{type Connection}
+import rpc_server
+import shared.{type Thing, Thing}
 import simplifile
 
 fn string_response(status, body, headers) {
@@ -25,6 +27,14 @@ fn loadfile(filename, headers) {
   }
 }
 
+fn thing_callback(thing: Thing) -> Thing {
+  io.println("sending...")
+  process.sleep(500)
+  // Simulate processing time, as in goweb
+  io.println("sent")
+  Thing(a: thing.a <> " processed", b: thing.b + 1)
+}
+
 fn handle_request(req: Request(Connection)) {
   case req.path {
     "/" ->
@@ -33,13 +43,22 @@ fn handle_request(req: Request(Connection)) {
       ])
 
     _ ->
-      case string.ends_with(req.path, ".mjs") {
+      case req.path == "/api/" <> shared.thing_func().name {
         True ->
-          // TODO: possible security issue if the path contains loads of ../s
-          loadfile("../client/build/dev/javascript/" <> req.path, [
-            #("Content-Type", "application/javascript"),
-          ])
-        _ -> string_response(404, "Not found", [])
+          rpc_server.handle_remote_func(
+            req,
+            shared.thing_func(),
+            thing_callback,
+          )
+        False ->
+          case string.ends_with(req.path, ".mjs") {
+            True ->
+              // TODO: possible security issue if the path contains loads of ../s
+              loadfile("../client/build/dev/javascript/" <> req.path, [
+                #("Content-Type", "application/javascript"),
+              ])
+            _ -> string_response(404, "Not found", [])
+          }
       }
   }
 }

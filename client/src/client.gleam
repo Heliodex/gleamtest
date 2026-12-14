@@ -1,56 +1,51 @@
-import gleam/fetch
-import gleam/http
-import gleam/http/request
+import gleam/int
 import gleam/io
-import gleam/javascript/promise
-import gleam/option
+import gleam/javascript/promise.{type Promise}
+import gleam/string
+import rpc_client
+import shared.{Thing}
 
-fn read_body(res) {
-  use body <- promise.await(fetch.read_text_body(res))
+@external(javascript, "./client_ffi.mjs", "waitForClick")
+fn wait_for_click(id: String) -> Promise(Nil)
 
-  case body {
-    Ok(body2) -> Ok(body2.body)
-    Error(_) -> Error("Failed to read body")
+@external(javascript, "./client_ffi.mjs", "setText")
+fn set_text(id: String, text: String) -> Nil
+
+/// The Gleam analogue of the counter in `goweb/client/main.go`: each
+/// click sends the current count to `ThingFunc` and continues from the
+/// `b` the server sends back, instead of recomputing locally.
+fn loop(count: Int) -> Promise(Nil) {
+  use _ <- promise.await(wait_for_click("click-me"))
+
+  io.println("Invoking ThingFunc with b = " <> int.to_string(count))
+
+  use result <- promise.await(rpc_client.invoke(
+    shared.thing_func(),
+    Thing(a: "Hello", b: count),
+  ))
+
+  case result {
+    Ok(res) -> {
+      io.println("Received response from server: " <> string.inspect(res))
+      set_text(
+        "result",
+        "You have clicked the button "
+          <> int.to_string(res.b)
+          <> " times (server replied: "
+          <> res.a
+          <> ")",
+      )
+      loop(res.b)
+    }
+    Error(error) -> {
+      io.println("Error: " <> string.inspect(error))
+      set_text("result", "Error: " <> string.inspect(error))
+      loop(count)
+    }
   }
-  |> promise.resolve
-}
-
-fn fetch_req(req) {
-  use res <- promise.await(fetch.send(req))
-
-  case res {
-    Ok(res2) -> read_body(res2)
-    Error(_) -> Error("Failed to fetch") |> promise.resolve
-  }
-  |> promise.resolve
-}
-
-fn get() {
-  let req =
-    request.Request(
-      path: "",
-      method: http.Get,
-      headers: [],
-      body: "",
-      scheme: http.Http,
-      host: "localhost",
-      port: option.Some(4000),
-      query: option.None,
-    )
-
-  fetch_req(req)
 }
 
 pub fn main() {
-  io.println("Hello from client!")
-
-  use p1 <- promise.await(get())
-  use res <- promise.await(p1)
-
-  case res {
-    Ok(value) -> io.println(value)
-    Error(value) -> io.println("Error: " <> value)
-  }
-
-  promise.resolve(Nil)
+  set_text("result", "Click the button to call ThingFunc on the server.")
+  loop(0)
 }

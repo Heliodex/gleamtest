@@ -2,4 +2,5 @@
 *.ez
 /client/build
 /server/build
+/shared/build
 erl_crash.dump
