@@ -18,8 +18,7 @@ pub fn thing_round_trip_test() {
 }
 
 pub fn thing_decoder_rejects_wrong_types_test() {
-  // The decoder bundled in the RemoteFunc is the validation step: a
-  // payload with `b` as a string must not reach either callback.
+  // The decoder bundled in the RemoteFunc is the validation step: a payload with `b` as a string must not reach either callback.
   "{\"a\":\"Hello\",\"b\":\"not a number\"}"
   |> json.parse(shared.thing_func().request_decoder)
   |> should.be_error()

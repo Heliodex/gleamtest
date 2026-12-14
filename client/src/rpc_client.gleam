@@ -1,8 +1,6 @@
-//// Client half of the `RemoteFunc` machinery — the analogue of
-//// `Invoke` in `goweb/client/invoke.go`.
+//// Client half of the `RemoteFunc` machinery — the analogue of `Invoke` in `goweb/client/invoke.go`.
 ////
-//// JavaScript-only, so it lives here rather than in `shared`: `shared`
-//// must also compile to Erlang for the server.
+//// JavaScript-only, so it lives here rather than in `shared`: `shared` must also compile to Erlang for the server.
 
 import gleam/fetch
 import gleam/http
@@ -18,17 +16,12 @@ pub type RpcError {
   DecodeError(String)
 }
 
-/// Call a remote function on the server, exactly as `Invoke` does in
-/// `goweb`. The compiler guarantees `arg` is the `RemoteFunc`'s request
-/// type and the result its response type, because both come from the
-/// same `RemoteFunc(req, res)` value in `shared`.
+/// Call a remote function on the server, exactly as `Invoke` does in `goweb`. The compiler guarantees `arg` is the `RemoteFunc`'s request type and the result its response type, because both come from the same `RemoteFunc(req, res)` value in `shared`.
 pub fn invoke(
   func: RemoteFunc(req, res),
   arg: req,
 ) -> Promise(Result(res, RpcError)) {
-  // Same-origin in this experiment: the server listens on
-  // localhost:4000 and also serves this page. Hard-coding the origin
-  // mirrors the `url` constant in `goweb/client/invoke.go`.
+  // Same-origin in this experiment: the server listens on localhost:4000 and also serves this page. Hard-coding the origin mirrors the `url` constant in `goweb/client/invoke.go`.
   let req =
     request.new()
     |> request.set_method(http.Post)

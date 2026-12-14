@@ -11,9 +11,7 @@ fn wait_for_click(id: String) -> Promise(Nil)
 @external(javascript, "./client_ffi.mjs", "setText")
 fn set_text(id: String, text: String) -> Nil
 
-/// The Gleam analogue of the counter in `goweb/client/main.go`: each
-/// click sends the current count to `ThingFunc` and continues from the
-/// `b` the server sends back, instead of recomputing locally.
+/// The Gleam analogue of the counter in `goweb/client/main.go`: each click sends the current count to `ThingFunc` and continues from the `b` the server sends back, instead of recomputing locally.
 fn loop(count: Int) -> Promise(Nil) {
   use _ <- promise.await(wait_for_click("click-me"))
 

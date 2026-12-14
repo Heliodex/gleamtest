@@ -1,8 +1,6 @@
-//// Server half of the `RemoteFunc` machinery — the analogue of
-//// `HandleRemoteFunc` in `goweb/server/endpoints.go`.
+//// Server half of the `RemoteFunc` machinery — the analogue of `HandleRemoteFunc` in `goweb/server/endpoints.go`.
 ////
-//// Erlang-only, so it lives here rather than in `shared`: `shared`
-//// must also compile to JavaScript for the client.
+//// Erlang-only, so it lives here rather than in `shared`: `shared` must also compile to JavaScript for the client.
 
 import gleam/bit_array
 import gleam/bytes_tree
@@ -20,12 +18,7 @@ fn json_response(status: Int, body: String) -> Response(ResponseData) {
   )
 }
 
-/// Serve one `RemoteFunc`: decode the request with the decoder bundled
-/// in `shared`, run `callback`, encode the reply with its encoder.
-/// Because `func` is a single `RemoteFunc(req, res)` value, the types
-/// the callback receives and returns are the very types the client
-/// sends and expects — a mismatch is a compile error, not a runtime
-/// decoding surprise.
+/// Serve one `RemoteFunc`: decode the request with the decoder bundled in `shared`, run `callback`, encode the reply with its encoder. Because `func` is a single `RemoteFunc(req, res)` value, the types the callback receives and returns are the very types the client sends and expects — a mismatch is a compile error, not a runtime decoding surprise.
 pub fn handle_remote_func(
   req: Request(Connection),
   func: RemoteFunc(req, res),
@@ -38,8 +31,7 @@ pub fn handle_remote_func(
         Error(_) -> json_response(400, "\"Request body is not valid UTF-8\"")
         Ok(body) ->
           case json.parse(body, func.request_decoder) {
-            // Validation happens here: a malformed payload never
-            // reaches the callback.
+            // Validation happens here: a malformed payload never reaches the callback.
             Error(_) -> json_response(400, "\"Failed to decode request\"")
             Ok(in) -> {
               let out = callback(in)
