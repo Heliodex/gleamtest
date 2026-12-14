@@ -2,11 +2,12 @@ import gleam/bytes_tree
 import gleam/erlang/process
 import gleam/http/request.{type Request}
 import gleam/http/response.{Response}
+import gleam/int
 import gleam/io
 import gleam/string
 import mist.{type Connection}
 import rpc_server
-import shared.{type Thing, Thing}
+import shared.{type Greeting, type Person, type Thing, Greeting, Thing}
 import simplifile
 
 fn string_response(status, body, headers) {
@@ -35,7 +36,17 @@ fn thing_callback(thing: Thing) -> Thing {
   Thing(a: thing.a <> " processed", b: thing.b + 1)
 }
 
-fn handle_request(req: Request(Connection)) {
+fn greet_callback(person: Person) -> Greeting {
+  Greeting(
+    message: "Hello, "
+    <> person.name
+    <> "! You are "
+    <> int.to_string(person.age)
+    <> " years old.",
+  )
+}
+
+fn handle_request(routes, req: Request(Connection)) {
   case req.path {
     "/" ->
       loadfile("../main.html", [
@@ -43,14 +54,9 @@ fn handle_request(req: Request(Connection)) {
       ])
 
     _ ->
-      case req.path == "/api/" <> shared.thing_func().name {
-        True ->
-          rpc_server.handle_remote_func(
-            req,
-            shared.thing_func(),
-            thing_callback,
-          )
-        False ->
+      case rpc_server.dispatch(routes, req) {
+        Ok(response) -> response
+        Error(Nil) ->
           case string.ends_with(req.path, ".mjs") {
             True ->
               // TODO: possible security issue if the path contains loads of ../s
@@ -66,8 +72,16 @@ fn handle_request(req: Request(Connection)) {
 pub fn main() {
   io.println("Hello from server!")
 
+  // One line per endpoint, however many there are: the route list is
+  // the whole registry, and dispatch replaces the per-endpoint nested
+  // case this used to be.
+  let routes = [
+    rpc_server.route(shared.thing_func(), thing_callback),
+    rpc_server.route(shared.greet_func(), greet_callback),
+  ]
+
   let ok =
-    mist.new(handle_request)
+    mist.new(fn(req) { handle_request(routes, req) })
     |> mist.bind("localhost")
     |> mist.with_ipv6
     |> mist.port(4000)

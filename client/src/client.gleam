@@ -3,7 +3,7 @@ import gleam/io
 import gleam/javascript/promise.{type Promise}
 import gleam/string
 import rpc_client
-import shared.{Thing}
+import shared.{Person, Thing}
 
 @external(javascript, "./client_ffi.mjs", "waitForClick")
 fn wait_for_click(id: String) -> Promise(Nil)
@@ -25,15 +25,31 @@ fn loop(count: Int) -> Promise(Nil) {
   case result {
     Ok(res) -> {
       io.println("Received response from server: " <> string.inspect(res))
-      set_text(
-        "result",
-        "You have clicked the button "
-          <> int.to_string(res.b)
-          <> " times (server replied: "
-          <> res.a
-          <> ")",
-      )
-      loop(res.b)
+
+      use greet <- promise.await(rpc_client.invoke(
+        shared.greet_func(),
+        Person(name: "Gleam", age: res.b),
+      ))
+
+      case greet {
+        Ok(greeting) -> {
+          set_text(
+            "result",
+            "You have clicked the button "
+              <> int.to_string(res.b)
+              <> " times (server replied: "
+              <> res.a
+              <> ") Server also says: "
+              <> greeting.message,
+          )
+          loop(res.b)
+        }
+        Error(error) -> {
+          io.println("Error: " <> string.inspect(error))
+          set_text("result", "Error: " <> string.inspect(error))
+          loop(count)
+        }
+      }
     }
     Error(error) -> {
       io.println("Error: " <> string.inspect(error))

@@ -7,6 +7,7 @@ import gleam/bytes_tree
 import gleam/http/request.{type Request}
 import gleam/http/response.{type Response, Response as HttpResponse}
 import gleam/json
+import gleam/list
 import mist.{type Connection, type ResponseData}
 import shared.{type RemoteFunc}
 
@@ -39,5 +40,31 @@ pub fn handle_remote_func(
             }
           }
       }
+  }
+}
+
+/// One registered endpoint: its path plus a handler with the request/response types already erased into a closure. This is what lets endpoints with different `RemoteFunc` type parameters sit in a single list.
+pub opaque type Route {
+  Route(
+    path: String,
+    handler: fn(Request(Connection)) -> Response(ResponseData),
+  )
+}
+
+/// Register an endpoint for `dispatch`. The path is derived from the descriptor's name, so it cannot drift from what the client calls.
+pub fn route(func: RemoteFunc(req, res), callback: fn(req) -> res) -> Route {
+  Route(path: "/api/" <> func.name, handler: fn(req) {
+    handle_remote_func(req, func, callback)
+  })
+}
+
+/// Find the route for a request path and run its handler, or `Error(Nil)` if no route matches (the caller then falls through to static files, say).
+pub fn dispatch(
+  routes: List(Route),
+  req: Request(Connection),
+) -> Result(Response(ResponseData), Nil) {
+  case list.find(routes, fn(route) { route.path == req.path }) {
+    Ok(route) -> Ok(route.handler(req))
+    Error(_) -> Error(Nil)
   }
 }

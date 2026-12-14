@@ -46,3 +46,46 @@ pub fn thing_func() -> RemoteFunc(Thing, Thing) {
     response_decoder: thing_decoder(),
   )
 }
+
+/// Request type of `greet_func`, deliberately different from its response type so the `RemoteFunc(req, res)` tying is exercised.
+pub type Person {
+  Person(name: String, age: Int)
+}
+
+/// Response type of `greet_func`.
+pub type Greeting {
+  Greeting(message: String)
+}
+
+pub fn person_to_json(person: Person) -> Json {
+  json.object([
+    #("name", json.string(person.name)),
+    #("age", json.int(person.age)),
+  ])
+}
+
+pub fn person_decoder() -> Decoder(Person) {
+  use name <- decode.field("name", decode.string)
+  use age <- decode.field("age", decode.int)
+  decode.success(Person(name:, age:))
+}
+
+pub fn greeting_to_json(greeting: Greeting) -> Json {
+  json.object([#("message", json.string(greeting.message))])
+}
+
+pub fn greeting_decoder() -> Decoder(Greeting) {
+  use message <- decode.field("message", decode.string)
+  decode.success(Greeting(message:))
+}
+
+/// A second endpoint, showing the per-endpoint cost in `shared`: two types, an encoder/decoder pair per type, and this constructor. Nothing here is endpoint-specific machinery — it is all data for the generic client/server wrappers.
+pub fn greet_func() -> RemoteFunc(Person, Greeting) {
+  RemoteFunc(
+    name: "Greet",
+    request_to_json: person_to_json,
+    request_decoder: person_decoder(),
+    response_to_json: greeting_to_json,
+    response_decoder: greeting_decoder(),
+  )
+}
