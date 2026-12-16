@@ -1,65 +1,124 @@
 import gleam/int
-import gleam/io
-import gleam/javascript/promise.{type Promise}
+import gleam/javascript/promise
 import gleam/string
-import rpc_client
-import shared.{Person, Thing}
+import lustre
+import lustre/attribute
+import lustre/effect.{type Effect}
+import lustre/element.{type Element}
+import lustre/element/html
+import lustre/event
+import rpc_client.{type RpcError}
+import shared.{type Greeting, type Thing, Person, Thing}
 
-@external(javascript, "./client_ffi.mjs", "waitForClick")
-fn wait_for_click(id: String) -> Promise(Nil)
+pub fn main() {
+  let app = lustre.application(init, update, view)
+  let assert Ok(_) = lustre.start(app, "#app", Nil)
 
-@external(javascript, "./client_ffi.mjs", "setText")
-fn set_text(id: String, text: String) -> Nil
+  Nil
+}
 
-/// The Gleam analogue of the counter in `goweb/client/main.go`: each click sends the current count to `ThingFunc` and continues from the `b` the server sends back, instead of recomputing locally.
-fn loop(count: Int) -> Promise(Nil) {
-  use _ <- promise.await(wait_for_click("click-me"))
+// MODEL -----------------------------------------------------------------------
 
-  io.println("Invoking ThingFunc with b = " <> int.to_string(count))
+type Model {
+  Model(count: Int, busy: Bool, status: String)
+}
 
-  use result <- promise.await(rpc_client.invoke(
-    shared.thing_func(),
-    Thing(a: "Hello", b: count),
-  ))
+fn init(_flags) -> #(Model, Effect(Message)) {
+  #(
+    Model(
+      count: 0,
+      busy: False,
+      status: "Click the button to call ThingFunc on the server.",
+    ),
+    effect.none(),
+  )
+}
 
-  case result {
-    Ok(res) -> {
-      io.println("Received response from server: " <> string.inspect(res))
+// UPDATE ----------------------------------------------------------------------
 
-      use greet <- promise.await(rpc_client.invoke(
-        shared.greet_func(),
-        Person(name: "Gleam", age: res.b),
-      ))
+type Message {
+  UserClickedButton
+  ThingReturned(Result(Thing, RpcError))
+  GreetReturned(Thing, Result(Greeting, RpcError))
+}
 
-      case greet {
-        Ok(greeting) -> {
-          set_text(
-            "result",
-            "You have clicked the button "
-              <> int.to_string(res.b)
-              <> " times (server replied: "
-              <> res.a
-              <> ") Server also says: "
-              <> greeting.message,
-          )
-          loop(res.b)
-        }
-        Error(error) -> {
-          io.println("Error: " <> string.inspect(error))
-          set_text("result", "Error: " <> string.inspect(error))
-          loop(count)
-        }
+fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
+  case message {
+    UserClickedButton ->
+      case model.busy {
+        True -> #(model, effect.none())
+        False -> #(
+          Model(..model, busy: True, status: "Calling the server..."),
+          call_thing(model.count),
+        )
       }
-    }
-    Error(error) -> {
-      io.println("Error: " <> string.inspect(error))
-      set_text("result", "Error: " <> string.inspect(error))
-      loop(count)
-    }
+
+    ThingReturned(Error(error)) -> #(
+      Model(..model, busy: False, status: "Error: " <> string.inspect(error)),
+      effect.none(),
+    )
+
+    // Chain the second RPC by returning its effect here, carrying the Thing through so the final status can quote both replies.
+    ThingReturned(Ok(thing)) -> #(model, call_greet(thing))
+
+    GreetReturned(_, Error(error)) -> #(
+      Model(..model, busy: False, status: "Error: " <> string.inspect(error)),
+      effect.none(),
+    )
+
+    GreetReturned(thing, Ok(greeting)) -> #(
+      Model(
+        count: thing.b,
+        busy: False,
+        status: "You have clicked the button "
+          <> int.to_string(thing.b)
+          <> " times (server replied: "
+          <> thing.a
+          <> ") Server also says: "
+          <> greeting.message,
+      ),
+      effect.none(),
+    )
   }
 }
 
-pub fn main() {
-  set_text("result", "Click the button to call ThingFunc on the server.")
-  loop(0)
+// EFFECTS ---------------------------------------------------------------------
+
+fn call_thing(count: Int) -> Effect(Message) {
+  effect.from(fn(dispatch) {
+    let _ =
+      rpc_client.invoke(shared.thing_func(), Thing(a: "Hello", b: count))
+      |> promise.map(fn(result) { dispatch(ThingReturned(result)) })
+
+    Nil
+  })
+}
+
+fn call_greet(thing: Thing) -> Effect(Message) {
+  effect.from(fn(dispatch) {
+    let _ =
+      rpc_client.invoke(
+        shared.greet_func(),
+        Person(name: "Gleam", age: thing.b),
+      )
+      |> promise.map(fn(result) { dispatch(GreetReturned(thing, result)) })
+
+    Nil
+  })
+}
+
+// VIEW ------------------------------------------------------------------------
+
+fn view(model: Model) -> Element(Message) {
+  html.div([], [
+    html.h1([], [html.text("sup")]),
+    html.p([], [html.text(model.status)]),
+    html.button(
+      [
+        event.on_click(UserClickedButton),
+        attribute.disabled(model.busy),
+      ],
+      [html.text("Click me")],
+    ),
+  ])
 }

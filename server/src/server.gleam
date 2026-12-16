@@ -5,6 +5,9 @@ import gleam/http/response.{Response}
 import gleam/int
 import gleam/io
 import gleam/string
+import lustre/attribute
+import lustre/element
+import lustre/element/html
 import mist.{type Connection}
 import rpc_server
 import shared.{type Greeting, type Person, type Thing, Greeting, Thing}
@@ -46,12 +49,27 @@ fn greet_callback(person: Person) -> Greeting {
   )
 }
 
+/// The page shell, rendered with Lustre on the server instead of served from a raw HTML file: a mount point for the client app plus the module script that starts it.
+fn page_shell() -> String {
+  let document =
+    html.html([attribute.lang("en-GB")], [
+      html.head([], [
+        html.title([], "Gleam test"),
+        html.style([], "body { background: black; color: white; }"),
+        html.script(
+          [attribute.type_("module")],
+          "import { main } from \"/client/client.mjs\"\n\nmain()",
+        ),
+      ]),
+      html.body([], [html.div([attribute.id("app")], [])]),
+    ])
+
+  element.to_document_string(document)
+}
+
 fn handle_request(routes, req: Request(Connection)) {
   case req.path {
-    "/" ->
-      loadfile("../main.html", [
-        #("Content-Type", "text/html"),
-      ])
+    "/" -> string_response(200, page_shell(), [#("Content-Type", "text/html")])
 
     _ ->
       case rpc_server.dispatch(routes, req) {
@@ -72,9 +90,7 @@ fn handle_request(routes, req: Request(Connection)) {
 pub fn main() {
   io.println("Hello from server!")
 
-  // One line per endpoint, however many there are: the route list is
-  // the whole registry, and dispatch replaces the per-endpoint nested
-  // case this used to be.
+  // One line per endpoint, however many there are: the route list is the whole registry, and dispatch replaces the per-endpoint nested case this used to be.
   let routes = [
     rpc_server.route(shared.thing_func(), thing_callback),
     rpc_server.route(shared.greet_func(), greet_callback),
