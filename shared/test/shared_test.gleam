@@ -1,67 +1,59 @@
 import gleam/json
+import gleam/option.{Some}
 import gleam/string
 import gleeunit
 import gleeunit/should
 import lustre/element
 import page
-import shared.{Greeting, Person, Thing}
+import shared.{Todo, TodoList}
 
 pub fn main() -> Nil {
   gleeunit.main()
 }
 
-pub fn thing_round_trip_test() {
-  let thing = Thing(a: "Hello", b: 42)
+pub fn todo_round_trip_test() {
+  let task = Todo(id: 7, title: "Buy milk", done: False)
 
-  thing
-  |> shared.thing_to_json
+  task
+  |> shared.todo_to_json
   |> json.to_string
-  |> json.parse(shared.thing_decoder())
-  |> should.equal(Ok(thing))
+  |> json.parse(shared.todo_decoder())
+  |> should.equal(Ok(task))
 }
 
-pub fn thing_decoder_rejects_wrong_types_test() {
-  // The decoder bundled in the RemoteFunc is the validation step: a payload with `b` as a string must not reach either callback.
-  "{\"a\":\"Hello\",\"b\":\"not a number\"}"
-  |> json.parse(shared.thing_func().request_decoder)
-  |> should.be_error()
-}
+pub fn todo_list_round_trip_test() {
+  let list =
+    TodoList(todos: [
+      Todo(id: 1, title: "Write the Gleam Tasks app", done: True),
+      Todo(id: 2, title: "Ship it", done: False),
+    ])
 
-pub fn thing_decoder_rejects_missing_field_test() {
-  "{\"a\":\"Hello\"}"
-  |> json.parse(shared.thing_func().response_decoder)
-  |> should.be_error()
-}
-
-pub fn greet_round_trip_test() {
-  let person = Person(name: "Gleam", age: 30)
-  let greeting = Greeting(message: "Hello, Gleam! You are 30 years old.")
-
-  person
-  |> shared.person_to_json
+  list
+  |> shared.todo_list_to_json
   |> json.to_string
-  |> json.parse(shared.greet_func().request_decoder)
-  |> should.equal(Ok(person))
-
-  greeting
-  |> shared.greeting_to_json
-  |> json.to_string
-  |> json.parse(shared.greet_func().response_decoder)
-  |> should.equal(Ok(greeting))
+  |> json.parse(shared.todo_list_decoder())
+  |> should.equal(Ok(list))
 }
 
-pub fn greet_decoder_rejects_wrong_types_test() {
-  "{\"name\":\"Gleam\",\"age\":\"thirty\"}"
-  |> json.parse(shared.greet_func().request_decoder)
+pub fn add_todo_decoder_rejects_wrong_types_test() {
+  // The decoder bundled in the RemoteFunc is the validation step: a payload with the wrong shape must not reach either callback.
+  "{\"title\":42}"
+  |> json.parse(shared.add_todo_func().request_decoder)
   |> should.be_error()
 
-  "{\"message\":42}"
-  |> json.parse(shared.greet_func().response_decoder)
+  "{\"id\":\"one\"}"
+  |> json.parse(shared.toggle_todo_func().request_decoder)
   |> should.be_error()
 }
 
 pub fn page_model_round_trip_test() {
-  let model = page.initial_model()
+  let model =
+    page.Model(
+      todos: [Todo(id: 3, title: "Hydrate me", done: False)],
+      draft: "partial",
+      busy: True,
+      error: Some("oops"),
+    )
 
   model
   |> page.model_to_json
@@ -70,28 +62,33 @@ pub fn page_model_round_trip_test() {
   |> should.equal(Ok(model))
 }
 
-pub fn page_view_renders_initial_status_test() {
+pub fn page_view_renders_todos_and_forms_test() {
   // This is the HTML the server emits before any JavaScript runs, and what the client hydrates against.
+  let model =
+    page.model_with_todos([
+      Todo(id: 1, title: "Write the Gleam Tasks app", done: True),
+      Todo(id: 2, title: "Ship it", done: False),
+    ])
+  let html = element.to_string(page.view(model))
+
+  string.contains(html, "Write the Gleam Tasks app") |> should.be_true()
+  string.contains(html, "Ship it") |> should.be_true()
+  string.contains(html, "action=\"/todos/add\"") |> should.be_true()
+  string.contains(html, "action=\"/todos/toggle\"") |> should.be_true()
+  string.contains(html, "action=\"/todos/delete\"") |> should.be_true()
+}
+
+pub fn page_view_renders_empty_state_test() {
   let html = element.to_string(page.view(page.initial_model()))
 
-  string.contains(html, "Click the button to call ThingFunc on the server.")
-  |> should.be_true()
-  string.contains(html, "Click me") |> should.be_true()
-  string.contains(html, "action=\"/increment\"") |> should.be_true()
+  string.contains(html, "No tasks yet") |> should.be_true()
 }
 
-pub fn count_from_fields_test() {
-  page.count_from_fields([#("count", "41")], 0) |> should.equal(41)
-  page.count_from_fields([#("count", "banana")], 7) |> should.equal(7)
-  page.count_from_fields([], 7) |> should.equal(7)
-}
-
-pub fn status_text_test() {
-  page.status_text(
-    Thing(a: "Hello processed", b: 42),
-    Greeting(message: "Hello, Gleam! You are 42 years old."),
-  )
-  |> should.equal(
-    "You have clicked the button 42 times (server replied: Hello processed) Server also says: Hello, Gleam! You are 42 years old.",
-  )
+pub fn field_helpers_test() {
+  page.field_int([#("id", "41")], "id", 0) |> should.equal(41)
+  page.field_int([#("id", "banana")], "id", 7) |> should.equal(7)
+  page.field_int([], "id", 7) |> should.equal(7)
+  page.field_string([#("title", "Buy milk")], "title")
+  |> should.equal("Buy milk")
+  page.field_string([], "title") |> should.equal("")
 }

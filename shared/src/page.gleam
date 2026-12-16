@@ -4,78 +4,138 @@ import gleam/dynamic/decode.{type Decoder}
 import gleam/int
 import gleam/json.{type Json}
 import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
 import lustre/attribute
-import lustre/element.{type Element}
+import lustre/element.{type Element, none}
 import lustre/element/html
 import lustre/event
-import shared.{type Greeting, type RpcError, type Thing}
+import shared.{type RpcError, type Todo, type TodoList}
 
 pub type Model {
-  Model(count: Int, busy: Bool, status: String)
+  Model(todos: List(Todo), draft: String, busy: Bool, error: Option(String))
 }
 
 pub type Message {
-  // The form's fields as name/value pairs: with JavaScript `on_submit` supplies these from `FormData`, without it the browser posts them url-encoded and the server parses the same shape.
-  UserSubmittedForm(List(#(String, String)))
-  ThingReturned(Result(Thing, RpcError))
-  GreetReturned(Thing, Result(Greeting, RpcError))
+  UserTypedTitle(String)
+  // Form submissions carry their fields as name/value pairs on both paths: with JavaScript `on_submit` supplies them from `FormData`, without it the browser posts them url-encoded and the server parses the same shape.
+  UserSubmittedAddForm(List(#(String, String)))
+  UserSubmittedToggleForm(List(#(String, String)))
+  UserSubmittedDeleteForm(List(#(String, String)))
+  TodoListReturned(Result(TodoList, RpcError))
 }
 
-/// The model both sides agree on: the server renders `view(initial_model())`, serialises it into the page, and the client hydrates from that JSON, so the first client render matches the server HTML exactly.
+/// The model both sides agree on when there is nothing server-side to show: the server renders `view(model_with_todos(todos))` from its store, serialises that model into the page, and the client hydrates from the JSON.
 pub fn initial_model() -> Model {
-  Model(
-    count: 0,
-    busy: False,
-    status: "Click the button to call ThingFunc on the server.",
-  )
+  Model(todos: [], draft: "", busy: False, error: None)
 }
 
-/// Read the counter out of submitted form fields, falling back when it's missing or not an integer — form data is untrusted input on both paths.
-pub fn count_from_fields(
+pub fn model_with_todos(todos: List(Todo)) -> Model {
+  Model(..initial_model(), todos:)
+}
+
+/// Read an integer field out of submitted form data, falling back when it's missing or not an integer — form data is untrusted input on both paths.
+pub fn field_int(
   fields: List(#(String, String)),
+  name: String,
   fallback: Int,
 ) -> Int {
-  case list.key_find(fields, "count") {
+  case list.key_find(fields, name) {
     Ok(value) ->
       case int.parse(value) {
-        Ok(count) -> count
+        Ok(parsed) -> parsed
         Error(_) -> fallback
       }
     Error(_) -> fallback
   }
 }
 
-/// The status line shown after both RPCs succeed, shared by the client `update` and the no-JavaScript form handler so the two paths can never drift apart textually.
-pub fn status_text(thing: Thing, greeting: Greeting) -> String {
-  "You have clicked the button "
-  <> int.to_string(thing.b)
-  <> " times (server replied: "
-  <> thing.a
-  <> ") Server also says: "
-  <> greeting.message
+/// Read a string field out of submitted form data, falling back to `""`.
+pub fn field_string(fields: List(#(String, String)), name: String) -> String {
+  list.key_find(fields, name) |> result.unwrap("")
 }
 
 pub fn view(model: Model) -> Element(Message) {
   html.div([], [
-    html.h1([], [html.text("sup")]),
-    html.p([], [html.text(model.status)]),
-    // Progressive enhancement: a real form first. With JavaScript, `on_submit` prevents the native post and the client runs the RPC effects instead; without, the browser posts `count` to `/increment` and the server re-renders this same view with the new model.
+    html.h1([], [html.text("Gleam Tasks")]),
+    case model.error {
+      Some(error) ->
+        html.p([attribute.style("color", "red")], [html.text(error)])
+      None -> none()
+    },
     html.form(
       [
         attribute.method("post"),
-        attribute.action("/increment"),
-        event.on_submit(UserSubmittedForm),
+        attribute.action("/todos/add"),
+        event.on_submit(UserSubmittedAddForm),
+      ],
+      [
+        html.input([
+          attribute.type_("text"),
+          attribute.name("title"),
+          attribute.placeholder("What needs doing?"),
+          attribute.value(model.draft),
+          event.on_input(UserTypedTitle),
+        ]),
+        html.button(
+          [attribute.type_("submit"), attribute.disabled(model.busy)],
+          [html.text("Add")],
+        ),
+      ],
+    ),
+    case model.todos {
+      [] -> html.p([], [html.text("No tasks yet. Add one above!")])
+      todos -> html.ul([], list.map(todos, view_todo(model.busy, _)))
+    },
+  ])
+}
+
+fn view_todo(busy: Bool, task: Todo) -> Element(Message) {
+  let decoration = case task.done {
+    True -> "line-through"
+    False -> "none"
+  }
+  let toggle_label = case task.done {
+    True -> "Undo"
+    False -> "Done"
+  }
+
+  html.li([], [
+    html.span([attribute.style("text-decoration", decoration)], [
+      html.text(task.title),
+    ]),
+    html.form(
+      [
+        attribute.method("post"),
+        attribute.action("/todos/toggle"),
+        event.on_submit(UserSubmittedToggleForm),
       ],
       [
         html.input([
           attribute.type_("hidden"),
-          attribute.name("count"),
-          attribute.value(int.to_string(model.count)),
+          attribute.name("id"),
+          attribute.value(int.to_string(task.id)),
         ]),
-        html.button(
-          [attribute.type_("submit"), attribute.disabled(model.busy)],
-          [html.text("Click me")],
-        ),
+        html.button([attribute.type_("submit"), attribute.disabled(busy)], [
+          html.text(toggle_label),
+        ]),
+      ],
+    ),
+    html.form(
+      [
+        attribute.method("post"),
+        attribute.action("/todos/delete"),
+        event.on_submit(UserSubmittedDeleteForm),
+      ],
+      [
+        html.input([
+          attribute.type_("hidden"),
+          attribute.name("id"),
+          attribute.value(int.to_string(task.id)),
+        ]),
+        html.button([attribute.type_("submit"), attribute.disabled(busy)], [
+          html.text("Delete"),
+        ]),
       ],
     ),
   ])
@@ -83,15 +143,17 @@ pub fn view(model: Model) -> Element(Message) {
 
 pub fn model_to_json(model: Model) -> Json {
   json.object([
-    #("count", json.int(model.count)),
+    #("todos", json.array(model.todos, shared.todo_to_json)),
+    #("draft", json.string(model.draft)),
     #("busy", json.bool(model.busy)),
-    #("status", json.string(model.status)),
+    #("error", json.nullable(model.error, json.string)),
   ])
 }
 
 pub fn model_decoder() -> Decoder(Model) {
-  use count <- decode.field("count", decode.int)
+  use todos <- decode.field("todos", decode.list(shared.todo_decoder()))
+  use draft <- decode.field("draft", decode.string)
   use busy <- decode.field("busy", decode.bool)
-  use status <- decode.field("status", decode.string)
-  decode.success(Model(count:, busy:, status:))
+  use error <- decode.field("error", decode.optional(decode.string))
+  decode.success(Model(todos:, draft:, busy:, error:))
 }

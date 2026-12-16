@@ -25,74 +25,130 @@ pub type RpcError {
   DecodeError(String)
 }
 
-/// Input/output of `thing_func` — the analogue of the `Thing` struct in `goweb/shared/functions.go`.
-pub type Thing {
-  Thing(a: String, b: Int)
+// TODOS -----------------------------------------------------------------------
+
+/// One task. The store that owns these lives on the server; clients only ever see snapshots.
+pub type Todo {
+  Todo(id: Int, title: String, done: Bool)
 }
 
-pub fn thing_to_json(thing: Thing) -> Json {
+/// Every mutation returns the whole list, so clients can replace their model wholesale instead of reconciling deltas.
+pub type TodoList {
+  TodoList(todos: List(Todo))
+}
+
+pub type ListTodosRequest {
+  ListTodosRequest
+}
+
+pub type AddTodoRequest {
+  AddTodoRequest(title: String)
+}
+
+pub type ToggleTodoRequest {
+  ToggleTodoRequest(id: Int)
+}
+
+pub type DeleteTodoRequest {
+  DeleteTodoRequest(id: Int)
+}
+
+pub fn todo_to_json(task: Todo) -> Json {
   json.object([
-    #("a", json.string(thing.a)),
-    #("b", json.int(thing.b)),
+    #("id", json.int(task.id)),
+    #("title", json.string(task.title)),
+    #("done", json.bool(task.done)),
   ])
 }
 
-pub fn thing_decoder() -> Decoder(Thing) {
-  use a <- decode.field("a", decode.string)
-  use b <- decode.field("b", decode.int)
-  decode.success(Thing(a:, b:))
+pub fn todo_decoder() -> Decoder(Todo) {
+  use id <- decode.field("id", decode.int)
+  use title <- decode.field("title", decode.string)
+  use done <- decode.field("done", decode.bool)
+  decode.success(Todo(id:, title:, done:))
 }
 
-/// The analogue of `goweb`'s `shared.ThingFunc`. A function rather than a constant because Gleam constants cannot hold function values.
-pub fn thing_func() -> RemoteFunc(Thing, Thing) {
+pub fn todo_list_to_json(list: TodoList) -> Json {
+  json.object([#("todos", json.array(list.todos, todo_to_json))])
+}
+
+pub fn todo_list_decoder() -> Decoder(TodoList) {
+  use todos <- decode.field("todos", decode.list(todo_decoder()))
+  decode.success(TodoList(todos:))
+}
+
+pub fn list_todos_request_to_json(_req: ListTodosRequest) -> Json {
+  json.object([])
+}
+
+pub fn list_todos_request_decoder() -> Decoder(ListTodosRequest) {
+  decode.success(ListTodosRequest)
+}
+
+pub fn add_todo_request_to_json(req: AddTodoRequest) -> Json {
+  json.object([#("title", json.string(req.title))])
+}
+
+pub fn add_todo_request_decoder() -> Decoder(AddTodoRequest) {
+  use title <- decode.field("title", decode.string)
+  decode.success(AddTodoRequest(title:))
+}
+
+pub fn toggle_todo_request_to_json(req: ToggleTodoRequest) -> Json {
+  json.object([#("id", json.int(req.id))])
+}
+
+pub fn toggle_todo_request_decoder() -> Decoder(ToggleTodoRequest) {
+  use id <- decode.field("id", decode.int)
+  decode.success(ToggleTodoRequest(id:))
+}
+
+pub fn delete_todo_request_to_json(req: DeleteTodoRequest) -> Json {
+  json.object([#("id", json.int(req.id))])
+}
+
+pub fn delete_todo_request_decoder() -> Decoder(DeleteTodoRequest) {
+  use id <- decode.field("id", decode.int)
+  decode.success(DeleteTodoRequest(id:))
+}
+
+/// The four endpoints the task app needs. Each is a `RemoteFunc` constructor plus its codecs above — that is the entire per-endpoint cost in `shared`.
+pub fn list_todos_func() -> RemoteFunc(ListTodosRequest, TodoList) {
   RemoteFunc(
-    name: "ThingFunc",
-    request_to_json: thing_to_json,
-    request_decoder: thing_decoder(),
-    response_to_json: thing_to_json,
-    response_decoder: thing_decoder(),
+    name: "ListTodos",
+    request_to_json: list_todos_request_to_json,
+    request_decoder: list_todos_request_decoder(),
+    response_to_json: todo_list_to_json,
+    response_decoder: todo_list_decoder(),
   )
 }
 
-/// Request type of `greet_func`, deliberately different from its response type so the `RemoteFunc(req, res)` tying is exercised.
-pub type Person {
-  Person(name: String, age: Int)
-}
-
-/// Response type of `greet_func`.
-pub type Greeting {
-  Greeting(message: String)
-}
-
-pub fn person_to_json(person: Person) -> Json {
-  json.object([
-    #("name", json.string(person.name)),
-    #("age", json.int(person.age)),
-  ])
-}
-
-pub fn person_decoder() -> Decoder(Person) {
-  use name <- decode.field("name", decode.string)
-  use age <- decode.field("age", decode.int)
-  decode.success(Person(name:, age:))
-}
-
-pub fn greeting_to_json(greeting: Greeting) -> Json {
-  json.object([#("message", json.string(greeting.message))])
-}
-
-pub fn greeting_decoder() -> Decoder(Greeting) {
-  use message <- decode.field("message", decode.string)
-  decode.success(Greeting(message:))
-}
-
-/// A second endpoint, showing the per-endpoint cost in `shared`: two types, an encoder/decoder pair per type, and this constructor. Nothing here is endpoint-specific machinery — it is all data for the generic client/server wrappers.
-pub fn greet_func() -> RemoteFunc(Person, Greeting) {
+pub fn add_todo_func() -> RemoteFunc(AddTodoRequest, TodoList) {
   RemoteFunc(
-    name: "Greet",
-    request_to_json: person_to_json,
-    request_decoder: person_decoder(),
-    response_to_json: greeting_to_json,
-    response_decoder: greeting_decoder(),
+    name: "AddTodo",
+    request_to_json: add_todo_request_to_json,
+    request_decoder: add_todo_request_decoder(),
+    response_to_json: todo_list_to_json,
+    response_decoder: todo_list_decoder(),
+  )
+}
+
+pub fn toggle_todo_func() -> RemoteFunc(ToggleTodoRequest, TodoList) {
+  RemoteFunc(
+    name: "ToggleTodo",
+    request_to_json: toggle_todo_request_to_json,
+    request_decoder: toggle_todo_request_decoder(),
+    response_to_json: todo_list_to_json,
+    response_decoder: todo_list_decoder(),
+  )
+}
+
+pub fn delete_todo_func() -> RemoteFunc(DeleteTodoRequest, TodoList) {
+  RemoteFunc(
+    name: "DeleteTodo",
+    request_to_json: delete_todo_request_to_json,
+    request_decoder: delete_todo_request_decoder(),
+    response_to_json: todo_list_to_json,
+    response_decoder: todo_list_decoder(),
   )
 }

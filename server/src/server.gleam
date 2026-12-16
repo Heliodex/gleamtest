@@ -4,7 +4,6 @@ import gleam/erlang/process
 import gleam/http.{Post}
 import gleam/http/request.{type Request}
 import gleam/http/response.{Response}
-import gleam/int
 import gleam/io
 import gleam/json
 import gleam/string
@@ -15,8 +14,9 @@ import lustre/element/html
 import mist.{type Connection}
 import page
 import rpc_server
-import shared.{type Greeting, type Person, type Thing, Greeting, Person, Thing}
+import shared.{TodoList}
 import simplifile
+import todo_store.{type Store}
 
 fn string_response(status, body, headers) {
   Response(
@@ -36,36 +36,18 @@ fn loadfile(filename, headers) {
   }
 }
 
-fn thing_callback(thing: Thing) -> Thing {
-  io.println("sending...")
-  process.sleep(500)
-  // Simulate processing time, as in goweb
-  io.println("sent")
-  Thing(a: thing.a <> " processed", b: thing.b + 1)
-}
-
-fn greet_callback(person: Person) -> Greeting {
-  Greeting(
-    message: "Hello, "
-    <> person.name
-    <> "! You are "
-    <> int.to_string(person.age)
-    <> " years old.",
-  )
-}
-
 /// The page, server-rendered with Lustre: the given model is rendered into `#app` (so the page has content before — or without — any JavaScript) along with the model as JSON for the client to hydrate from, plus the module script that starts it.
 fn page_shell(model: page.Model) -> String {
   let document =
     html.html([attribute.lang("en-GB")], [
       html.head([], [
-        html.title([], "Gleam test"),
-        html.style([], "body { background: black; color: white; }"),
+        html.title([], "Gleam Tasks"),
+        html.style(
+          [],
+          "body { background: black; color: white; font-family: sans-serif; } form { display: inline; } li { margin: 0.5em 0; } span { margin-right: 0.5em; }",
+        ),
         html.script(
-          [
-            attribute.type_("application/json"),
-            attribute.id("model"),
-          ],
+          [attribute.type_("application/json"), attribute.id("model")],
           json.to_string(page.model_to_json(model)),
         ),
         html.script(
@@ -79,8 +61,11 @@ fn page_shell(model: page.Model) -> String {
   element.to_document_string(document)
 }
 
-/// The no-JavaScript path: the browser posts the form natively, we run the same callbacks the RPC effects would, and re-render the whole page with the resulting model. With JavaScript the submit is intercepted client-side and this handler is never hit.
-fn handle_increment_form(req: Request(Connection)) {
+/// The no-JavaScript path for all three forms: parse the posted fields, apply the matching store operation (the same one the RPC callback would), and re-render the whole page with the resulting todos. With JavaScript the submits are intercepted client-side and this handler is never hit.
+fn handle_todo_form(
+  req: Request(Connection),
+  action: fn(List(#(String, String))) -> List(shared.Todo),
+) {
   case req.method {
     Post ->
       case mist.read_body(req, 1_000_000) {
@@ -94,15 +79,7 @@ fn handle_increment_form(req: Request(Connection)) {
                 Ok(fields) -> fields
                 Error(_) -> []
               }
-              let count = page.count_from_fields(fields, 0)
-              let thing = thing_callback(Thing(a: "Hello", b: count))
-              let greeting = greet_callback(Person(name: "Gleam", age: thing.b))
-              let model =
-                page.Model(
-                  count: thing.b,
-                  busy: False,
-                  status: page.status_text(thing, greeting),
-                )
+              let model = page.model_with_todos(action(fields))
 
               string_response(200, page_shell(model), [
                 #("Content-Type", "text/html"),
@@ -114,14 +91,29 @@ fn handle_increment_form(req: Request(Connection)) {
   }
 }
 
-fn handle_request(routes, req: Request(Connection)) {
+fn handle_request(store: Store, routes, req: Request(Connection)) {
   case req.path {
     "/" ->
-      string_response(200, page_shell(page.initial_model()), [
-        #("Content-Type", "text/html"),
-      ])
+      string_response(
+        200,
+        page_shell(page.model_with_todos(todo_store.list_todos(store))),
+        [#("Content-Type", "text/html")],
+      )
 
-    "/increment" -> handle_increment_form(req)
+    "/todos/add" ->
+      handle_todo_form(req, fn(fields) {
+        todo_store.add_todo(store, page.field_string(fields, "title"))
+      })
+
+    "/todos/toggle" ->
+      handle_todo_form(req, fn(fields) {
+        todo_store.toggle_todo(store, page.field_int(fields, "id", -1))
+      })
+
+    "/todos/delete" ->
+      handle_todo_form(req, fn(fields) {
+        todo_store.delete_todo(store, page.field_int(fields, "id", -1))
+      })
 
     _ ->
       case rpc_server.dispatch(routes, req) {
@@ -142,14 +134,26 @@ fn handle_request(routes, req: Request(Connection)) {
 pub fn main() {
   io.println("Hello from server!")
 
+  let store = todo_store.start()
+
   // One line per endpoint, however many there are: the route list is the whole registry, and dispatch replaces the per-endpoint nested case this used to be.
   let routes = [
-    rpc_server.route(shared.thing_func(), thing_callback),
-    rpc_server.route(shared.greet_func(), greet_callback),
+    rpc_server.route(shared.list_todos_func(), fn(_req) {
+      TodoList(todos: todo_store.list_todos(store))
+    }),
+    rpc_server.route(shared.add_todo_func(), fn(req) {
+      TodoList(todos: todo_store.add_todo(store, req.title))
+    }),
+    rpc_server.route(shared.toggle_todo_func(), fn(req) {
+      TodoList(todos: todo_store.toggle_todo(store, req.id))
+    }),
+    rpc_server.route(shared.delete_todo_func(), fn(req) {
+      TodoList(todos: todo_store.delete_todo(store, req.id))
+    }),
   ]
 
   let ok =
-    mist.new(fn(req) { handle_request(routes, req) })
+    mist.new(fn(req) { handle_request(store, routes, req) })
     |> mist.bind("localhost")
     |> mist.with_ipv6
     |> mist.port(4000)

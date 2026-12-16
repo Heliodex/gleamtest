@@ -1,16 +1,17 @@
 import gleam/javascript/promise
 import gleam/json
+import gleam/option.{None, Some}
 import gleam/string
 import lustre
 import lustre/effect.{type Effect}
 import page.{
-  type Message, type Model, GreetReturned, Model, ThingReturned,
-  UserSubmittedForm,
+  type Message, type Model, Model, TodoListReturned, UserSubmittedAddForm,
+  UserSubmittedDeleteForm, UserSubmittedToggleForm, UserTypedTitle,
 }
 import plinth/browser/document
 import plinth/browser/element
 import rpc_client
-import shared.{type Thing, Person, Thing}
+import shared.{AddTodoRequest, DeleteTodoRequest, ToggleTodoRequest}
 
 pub fn main() {
   let app = lustre.application(init, update, page.view)
@@ -39,33 +40,49 @@ fn init(model: Model) -> #(Model, Effect(Message)) {
 
 fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
   case message {
-    UserSubmittedForm(fields) ->
+    UserTypedTitle(text) -> #(Model(..model, draft: text), effect.none())
+
+    UserSubmittedAddForm(_) ->
+      case string.trim(model.draft) {
+        "" -> #(
+          Model(..model, error: Some("Title cannot be empty.")),
+          effect.none(),
+        )
+        title ->
+          case model.busy {
+            True -> #(model, effect.none())
+            False -> #(Model(..model, busy: True, error: None), call_add(title))
+          }
+      }
+
+    UserSubmittedToggleForm(fields) ->
       case model.busy {
         True -> #(model, effect.none())
         False -> #(
-          Model(..model, busy: True, status: "Calling the server..."),
-          call_thing(page.count_from_fields(fields, model.count)),
+          Model(..model, busy: True, error: None),
+          call_toggle(page.field_int(fields, "id", -1)),
         )
       }
 
-    ThingReturned(Error(error)) -> #(
-      Model(..model, busy: False, status: "Error: " <> string.inspect(error)),
+    UserSubmittedDeleteForm(fields) ->
+      case model.busy {
+        True -> #(model, effect.none())
+        False -> #(
+          Model(..model, busy: True, error: None),
+          call_delete(page.field_int(fields, "id", -1)),
+        )
+      }
+
+    TodoListReturned(Ok(list)) -> #(
+      Model(todos: list.todos, draft: "", busy: False, error: None),
       effect.none(),
     )
 
-    // Chain the second RPC by returning its effect here, carrying the Thing through so the final status can quote both replies.
-    ThingReturned(Ok(thing)) -> #(model, call_greet(thing))
-
-    GreetReturned(_, Error(error)) -> #(
-      Model(..model, busy: False, status: "Error: " <> string.inspect(error)),
-      effect.none(),
-    )
-
-    GreetReturned(thing, Ok(greeting)) -> #(
+    TodoListReturned(Error(error)) -> #(
       Model(
-        count: thing.b,
+        ..model,
         busy: False,
-        status: page.status_text(thing, greeting),
+        error: Some("Error: " <> string.inspect(error)),
       ),
       effect.none(),
     )
@@ -74,24 +91,31 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
 
 // EFFECTS ---------------------------------------------------------------------
 
-fn call_thing(count: Int) -> Effect(Message) {
+fn call_add(title: String) -> Effect(Message) {
   effect.from(fn(dispatch) {
     let _ =
-      rpc_client.invoke(shared.thing_func(), Thing(a: "Hello", b: count))
-      |> promise.map(fn(result) { dispatch(ThingReturned(result)) })
+      rpc_client.invoke(shared.add_todo_func(), AddTodoRequest(title: title))
+      |> promise.map(fn(result) { dispatch(TodoListReturned(result)) })
 
     Nil
   })
 }
 
-fn call_greet(thing: Thing) -> Effect(Message) {
+fn call_toggle(id: Int) -> Effect(Message) {
   effect.from(fn(dispatch) {
     let _ =
-      rpc_client.invoke(
-        shared.greet_func(),
-        Person(name: "Gleam", age: thing.b),
-      )
-      |> promise.map(fn(result) { dispatch(GreetReturned(thing, result)) })
+      rpc_client.invoke(shared.toggle_todo_func(), ToggleTodoRequest(id: id))
+      |> promise.map(fn(result) { dispatch(TodoListReturned(result)) })
+
+    Nil
+  })
+}
+
+fn call_delete(id: Int) -> Effect(Message) {
+  effect.from(fn(dispatch) {
+    let _ =
+      rpc_client.invoke(shared.delete_todo_func(), DeleteTodoRequest(id: id))
+      |> promise.map(fn(result) { dispatch(TodoListReturned(result)) })
 
     Nil
   })
