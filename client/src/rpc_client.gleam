@@ -8,12 +8,8 @@ import gleam/http/request
 import gleam/javascript/promise.{type Promise}
 import gleam/json
 import gleam/string
-import shared.{type RemoteFunc}
-
-pub type RpcError {
-  NetworkError(String)
-  BadStatus(Int, String)
-  DecodeError(String)
+import shared.{
+  type RemoteFunc, type RpcError, BadStatus, DecodeError, NetworkError,
 }
 
 /// Call a remote function on the server, exactly as `Invoke` does in `goweb`. The compiler guarantees `arg` is the `RemoteFunc`'s request type and the result its response type, because both come from the same `RemoteFunc(req, res)` value in `shared`.

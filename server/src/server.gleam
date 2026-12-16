@@ -4,11 +4,13 @@ import gleam/http/request.{type Request}
 import gleam/http/response.{Response}
 import gleam/int
 import gleam/io
+import gleam/json
 import gleam/string
 import lustre/attribute
 import lustre/element
 import lustre/element/html
 import mist.{type Connection}
+import page
 import rpc_server
 import shared.{type Greeting, type Person, type Thing, Greeting, Thing}
 import simplifile
@@ -49,19 +51,28 @@ fn greet_callback(person: Person) -> Greeting {
   )
 }
 
-/// The page shell, rendered with Lustre on the server instead of served from a raw HTML file: a mount point for the client app plus the module script that starts it.
+/// The page, server-rendered with Lustre: the initial view is rendered into `#app` (so the page has content before any JavaScript runs) along with the initial model as JSON for the client to hydrate from, plus the module script that starts it.
 fn page_shell() -> String {
+  let model = page.initial_model()
+
   let document =
     html.html([attribute.lang("en-GB")], [
       html.head([], [
         html.title([], "Gleam test"),
         html.style([], "body { background: black; color: white; }"),
         html.script(
+          [
+            attribute.type_("application/json"),
+            attribute.id("model"),
+          ],
+          json.to_string(page.model_to_json(model)),
+        ),
+        html.script(
           [attribute.type_("module")],
           "import { main } from \"/client/client.mjs\"\n\nmain()",
         ),
       ]),
-      html.body([], [html.div([attribute.id("app")], [])]),
+      html.body([], [html.div([attribute.id("app")], [page.view(model)])]),
     ])
 
   element.to_document_string(document)

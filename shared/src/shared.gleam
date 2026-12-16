@@ -18,6 +18,13 @@ pub type RemoteFunc(req, res) {
   )
 }
 
+/// Errors from a remote call, shared so result messages carrying them can be defined alongside the universal view (see the `page` module).
+pub type RpcError {
+  NetworkError(String)
+  BadStatus(Int, String)
+  DecodeError(String)
+}
+
 /// Input/output of `thing_func` — the analogue of the `Thing` struct in `goweb/shared/functions.go`.
 pub type Thing {
   Thing(a: String, b: Int)

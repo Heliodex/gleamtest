@@ -1,45 +1,41 @@
 import gleam/int
 import gleam/javascript/promise
+import gleam/json
 import gleam/string
 import lustre
-import lustre/attribute
 import lustre/effect.{type Effect}
-import lustre/element.{type Element}
-import lustre/element/html
-import lustre/event
-import rpc_client.{type RpcError}
-import shared.{type Greeting, type Thing, Person, Thing}
+import page.{
+  type Message, type Model, GreetReturned, Model, ThingReturned,
+  UserClickedButton,
+}
+import plinth/browser/document
+import plinth/browser/element
+import rpc_client
+import shared.{type Thing, Person, Thing}
 
 pub fn main() {
-  let app = lustre.application(init, update, view)
-  let assert Ok(_) = lustre.start(app, "#app", Nil)
+  let app = lustre.application(init, update, page.view)
+  let assert Ok(_) = lustre.start(app, "#app", initial_model_from_page())
 
   Nil
 }
 
-// MODEL -----------------------------------------------------------------------
-
-type Model {
-  Model(count: Int, busy: Bool, status: String)
-}
-
-fn init(_flags) -> #(Model, Effect(Message)) {
-  #(
-    Model(
-      count: 0,
-      busy: False,
-      status: "Click the button to call ThingFunc on the server.",
-    ),
-    effect.none(),
-  )
+/// Hydration flags: the server renders the initial model into a `<script id="model">` JSON blob (see `shared/src/page.gleam`), and we decode it back into the exact model the server rendered with. Fall back to `page.initial_model()` if it's missing or malformed.
+fn initial_model_from_page() -> Model {
+  case document.query_selector("#model") {
+    Error(_) -> page.initial_model()
+    Ok(script) ->
+      case json.parse(element.inner_text(script), page.model_decoder()) {
+        Ok(model) -> model
+        Error(_) -> page.initial_model()
+      }
+  }
 }
 
 // UPDATE ----------------------------------------------------------------------
 
-type Message {
-  UserClickedButton
-  ThingReturned(Result(Thing, RpcError))
-  GreetReturned(Thing, Result(Greeting, RpcError))
+fn init(model: Model) -> #(Model, Effect(Message)) {
+  #(model, effect.none())
 }
 
 fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
@@ -105,20 +101,4 @@ fn call_greet(thing: Thing) -> Effect(Message) {
 
     Nil
   })
-}
-
-// VIEW ------------------------------------------------------------------------
-
-fn view(model: Model) -> Element(Message) {
-  html.div([], [
-    html.h1([], [html.text("sup")]),
-    html.p([], [html.text(model.status)]),
-    html.button(
-      [
-        event.on_click(UserClickedButton),
-        attribute.disabled(model.busy),
-      ],
-      [html.text("Click me")],
-    ),
-  ])
 }
