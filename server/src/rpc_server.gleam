@@ -31,12 +31,12 @@ pub fn handle_remote_func(
       case bit_array.to_string(req.body) {
         Error(_) -> json_response(400, "\"Request body is not valid UTF-8\"")
         Ok(body) ->
-          case json.parse(body, func.request_decoder) {
+          case json.parse(body, func.request.decoder) {
             // Validation happens here: a malformed payload never reaches the callback.
             Error(_) -> json_response(400, "\"Failed to decode request\"")
             Ok(in) -> {
               let out = callback(in)
-              json_response(200, json.to_string(func.response_to_json(out)))
+              json_response(200, json.to_string(func.response.to_json(out)))
             }
           }
       }

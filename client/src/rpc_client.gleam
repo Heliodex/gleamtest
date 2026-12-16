@@ -26,7 +26,7 @@ pub fn invoke(
     |> request.set_port(4000)
     |> request.set_path("/api/" <> func.name)
     |> request.set_header("content-type", "application/json")
-    |> request.set_body(json.to_string(func.request_to_json(arg)))
+    |> request.set_body(json.to_string(func.request.to_json(arg)))
 
   use response <- promise.await(fetch.send(req))
 
@@ -41,7 +41,7 @@ pub fn invoke(
         Ok(body) ->
           case body.status {
             200 ->
-              case json.parse(body.body, func.response_decoder) {
+              case json.parse(body.body, func.response.decoder) {
                 Ok(res) -> promise.resolve(Ok(res))
                 Error(error) ->
                   promise.resolve(Error(DecodeError(string.inspect(error))))

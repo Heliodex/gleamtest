@@ -29,20 +29,20 @@ pub fn todo_list_round_trip_test() {
     ])
 
   list
-  |> shared.todo_list_to_json
+  |> shared.todo_list_codec().to_json
   |> json.to_string
-  |> json.parse(shared.todo_list_decoder())
+  |> json.parse(shared.todo_list_codec().decoder)
   |> should.equal(Ok(list))
 }
 
 pub fn add_todo_decoder_rejects_wrong_types_test() {
   // The decoder bundled in the RemoteFunc is the validation step: a payload with the wrong shape must not reach either callback.
   "{\"title\":42}"
-  |> json.parse(shared.add_todo_func().request_decoder)
+  |> json.parse(shared.add_todo_func().request.decoder)
   |> should.be_error()
 
   "{\"id\":\"one\"}"
-  |> json.parse(shared.toggle_todo_func().request_decoder)
+  |> json.parse(shared.toggle_todo_func().request.decoder)
   |> should.be_error()
 }
 
