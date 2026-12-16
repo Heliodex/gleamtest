@@ -1,18 +1,21 @@
+import gleam/bit_array
 import gleam/bytes_tree
 import gleam/erlang/process
+import gleam/http.{Post}
 import gleam/http/request.{type Request}
 import gleam/http/response.{Response}
 import gleam/int
 import gleam/io
 import gleam/json
 import gleam/string
+import gleam/uri
 import lustre/attribute
 import lustre/element
 import lustre/element/html
 import mist.{type Connection}
 import page
 import rpc_server
-import shared.{type Greeting, type Person, type Thing, Greeting, Thing}
+import shared.{type Greeting, type Person, type Thing, Greeting, Person, Thing}
 import simplifile
 
 fn string_response(status, body, headers) {
@@ -51,10 +54,8 @@ fn greet_callback(person: Person) -> Greeting {
   )
 }
 
-/// The page, server-rendered with Lustre: the initial view is rendered into `#app` (so the page has content before any JavaScript runs) along with the initial model as JSON for the client to hydrate from, plus the module script that starts it.
-fn page_shell() -> String {
-  let model = page.initial_model()
-
+/// The page, server-rendered with Lustre: the given model is rendered into `#app` (so the page has content before — or without — any JavaScript) along with the model as JSON for the client to hydrate from, plus the module script that starts it.
+fn page_shell(model: page.Model) -> String {
   let document =
     html.html([attribute.lang("en-GB")], [
       html.head([], [
@@ -78,9 +79,49 @@ fn page_shell() -> String {
   element.to_document_string(document)
 }
 
+/// The no-JavaScript path: the browser posts the form natively, we run the same callbacks the RPC effects would, and re-render the whole page with the resulting model. With JavaScript the submit is intercepted client-side and this handler is never hit.
+fn handle_increment_form(req: Request(Connection)) {
+  case req.method {
+    Post ->
+      case mist.read_body(req, 1_000_000) {
+        Error(_) -> string_response(400, "Failed to read request body", [])
+        Ok(req) ->
+          case bit_array.to_string(req.body) {
+            Error(_) ->
+              string_response(400, "Request body is not valid UTF-8", [])
+            Ok(body) -> {
+              let fields = case uri.parse_query(body) {
+                Ok(fields) -> fields
+                Error(_) -> []
+              }
+              let count = page.count_from_fields(fields, 0)
+              let thing = thing_callback(Thing(a: "Hello", b: count))
+              let greeting = greet_callback(Person(name: "Gleam", age: thing.b))
+              let model =
+                page.Model(
+                  count: thing.b,
+                  busy: False,
+                  status: page.status_text(thing, greeting),
+                )
+
+              string_response(200, page_shell(model), [
+                #("Content-Type", "text/html"),
+              ])
+            }
+          }
+      }
+    _ -> string_response(405, "Method not allowed", [])
+  }
+}
+
 fn handle_request(routes, req: Request(Connection)) {
   case req.path {
-    "/" -> string_response(200, page_shell(), [#("Content-Type", "text/html")])
+    "/" ->
+      string_response(200, page_shell(page.initial_model()), [
+        #("Content-Type", "text/html"),
+      ])
+
+    "/increment" -> handle_increment_form(req)
 
     _ ->
       case rpc_server.dispatch(routes, req) {

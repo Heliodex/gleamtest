@@ -77,4 +77,21 @@ pub fn page_view_renders_initial_status_test() {
   string.contains(html, "Click the button to call ThingFunc on the server.")
   |> should.be_true()
   string.contains(html, "Click me") |> should.be_true()
+  string.contains(html, "action=\"/increment\"") |> should.be_true()
+}
+
+pub fn count_from_fields_test() {
+  page.count_from_fields([#("count", "41")], 0) |> should.equal(41)
+  page.count_from_fields([#("count", "banana")], 7) |> should.equal(7)
+  page.count_from_fields([], 7) |> should.equal(7)
+}
+
+pub fn status_text_test() {
+  page.status_text(
+    Thing(a: "Hello processed", b: 42),
+    Greeting(message: "Hello, Gleam! You are 42 years old."),
+  )
+  |> should.equal(
+    "You have clicked the button 42 times (server replied: Hello processed) Server also says: Hello, Gleam! You are 42 years old.",
+  )
 }

@@ -1,4 +1,3 @@
-import gleam/int
 import gleam/javascript/promise
 import gleam/json
 import gleam/string
@@ -6,7 +5,7 @@ import lustre
 import lustre/effect.{type Effect}
 import page.{
   type Message, type Model, GreetReturned, Model, ThingReturned,
-  UserClickedButton,
+  UserSubmittedForm,
 }
 import plinth/browser/document
 import plinth/browser/element
@@ -40,12 +39,12 @@ fn init(model: Model) -> #(Model, Effect(Message)) {
 
 fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
   case message {
-    UserClickedButton ->
+    UserSubmittedForm(fields) ->
       case model.busy {
         True -> #(model, effect.none())
         False -> #(
           Model(..model, busy: True, status: "Calling the server..."),
-          call_thing(model.count),
+          call_thing(page.count_from_fields(fields, model.count)),
         )
       }
 
@@ -66,12 +65,7 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
       Model(
         count: thing.b,
         busy: False,
-        status: "You have clicked the button "
-          <> int.to_string(thing.b)
-          <> " times (server replied: "
-          <> thing.a
-          <> ") Server also says: "
-          <> greeting.message,
+        status: page.status_text(thing, greeting),
       ),
       effect.none(),
     )
