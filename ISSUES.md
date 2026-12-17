@@ -137,8 +137,8 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 
 ## 22. Stopping the development script can orphan the server process
 
-- **Status:** open
-- **Evidence:** Twice during this work, **dev.sh** exited on SIGTERM while its `gleam run` child and the Erlang BEAM process survived and kept port 4000 occupied, so the next server failed with `Eaddrinuse`. Killing the script process directly was not always sufficient, because the script was started through a compound shell command in 1 case, and the group kill in `stop_server` did not reach the BEAM process in the other case.
+- **Status:** fixed in this repository
+- **Evidence:** **dev.sh** exited on SIGTERM several times during this work while its `gleam run` child and the Erlang BEAM process survived and kept port 4000 occupied, so the next server failed with `Eaddrinuse`. The root cause was that `setsid` forks when launched as a background job leader, so `$!` was a short-lived parent pid and the group kill targeted a group that no longer existed. The session leader now records its own pid in a temporary file, and `stop_server` signals that process group. The fix was verified by a watched restart with no `Eaddrinuse`, followed by a SIGTERM to the script that left the port free with no orphaned processes.
 - **Impact:** A stale server can silently serve old code to the next development session.
 - **Suggested fix:** The script should stop the server by process group and verify that the port is free, or the server should be launched directly without the `gleam run` wrapper, through the compiled Erlang entry point.
 

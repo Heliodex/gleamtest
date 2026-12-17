@@ -23,12 +23,23 @@ snapshot() {
 }
 
 SERVER_PID=""
+SERVER_PID_FILE=$(mktemp)
 
 start_server() {
 	echo "[dev] starting server on http://localhost:4000"
 	# setsid gives the server its own process group (gleam + the beam it spawns), so stop_server can kill both with one signal.
-	setsid bash -c 'cd server && exec gleam run' &
+	# setsid forks when it is launched as a background job leader, so $! can be a short-lived parent rather than the session leader.
+	# The session leader therefore records its own pid, and stop_server signals that process group.
+	: >"$SERVER_PID_FILE"
+	setsid bash -c 'echo $$ >"$1"; cd server && exec gleam run' _ "$SERVER_PID_FILE" &
 	SERVER_PID=$!
+	for _ in $(seq 1 50); do
+		if [ -s "$SERVER_PID_FILE" ]; then
+			SERVER_PID=$(cat "$SERVER_PID_FILE")
+			break
+		fi
+		sleep 0.1
+	done
 }
 
 stop_server() {
@@ -39,7 +50,7 @@ stop_server() {
 	fi
 }
 
-trap 'stop_server' EXIT
+trap 'stop_server; rm -f "$SERVER_PID_FILE"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
