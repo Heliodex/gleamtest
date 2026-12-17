@@ -999,6 +999,7 @@ fn view_todo(
 
 pub fn model_to_json(model: Model) -> Json {
   json.object([
+    #("version", json.int(1)),
     #("todos", json.array(model.todos, shared.todo_to_json)),
     #("projects", json.array(model.projects, shared.project_to_json)),
     #("today", json.string(model.today)),
@@ -1009,26 +1010,32 @@ pub fn model_to_json(model: Model) -> Json {
 }
 
 pub fn model_decoder() -> Decoder(Model) {
-  use todos <- decode.field("todos", decode.list(shared.todo_decoder()))
-  use projects <- decode.field(
-    "projects",
-    decode.list(shared.project_decoder()),
-  )
-  use today <- decode.field("today", decode.string)
-  use draft <- decode.field("draft", decode.string)
-  use busy <- decode.field("busy", decode.bool)
-  use error <- decode.field("error", decode.optional(decode.string))
-  decode.success(Model(
-    todos:,
-    projects:,
-    today:,
-    draft:,
-    busy:,
-    error:,
-    selected_project: None,
-    search: "",
-    status_filter: AllTasks,
-    sort_order: ManualOrder,
-    motion: no_motion(),
-  ))
+  use version <- decode.field("version", decode.int)
+  case version {
+    1 -> {
+      use todos <- decode.field("todos", decode.list(shared.todo_decoder()))
+      use projects <- decode.field(
+        "projects",
+        decode.list(shared.project_decoder()),
+      )
+      use today <- decode.field("today", decode.string)
+      use draft <- decode.field("draft", decode.string)
+      use busy <- decode.field("busy", decode.bool)
+      use error <- decode.field("error", decode.optional(decode.string))
+      decode.success(Model(
+        todos:,
+        projects:,
+        today:,
+        draft:,
+        busy:,
+        error:,
+        selected_project: None,
+        search: "",
+        status_filter: AllTasks,
+        sort_order: ManualOrder,
+        motion: no_motion(),
+      ))
+    }
+    _ -> decode.failure(initial_model(), "Model version")
+  }
 }

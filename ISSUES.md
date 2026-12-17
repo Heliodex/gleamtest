@@ -74,8 +74,8 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 
 ## 11. Hydration failure is silent
 
-- **Status:** open
-- **Evidence:** The client in **client/src/client.gleam** falls back to an empty model when the server-rendered model cannot be decoded, and no message is logged.
+- **Status:** fixed in this repository
+- **Evidence:** The client in **client/src/client.gleam** now logs the decode error before falling back to an empty model, and the model payload in **shared/src/page.gleam** carries a version number that the decoder rejects when unknown. A shared test covers the unknown-version rejection.
 - **Impact:** Schema drift between the server and client would present as an empty application, and the cause would be invisible during development.
 - **Suggested fix:** The fallback should log the decode error, and the model payload should carry a version number.
 

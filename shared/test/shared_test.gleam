@@ -118,6 +118,17 @@ pub fn page_model_round_trip_test() {
   |> should.equal(Ok(model))
 }
 
+pub fn page_model_decoder_rejects_unknown_version_test() {
+  let model = page.initial_model()
+
+  model
+  |> page.model_to_json
+  |> json.to_string
+  |> string.replace("\"version\":1", "\"version\":2")
+  |> json.parse(page.model_decoder())
+  |> should.be_error()
+}
+
 pub fn page_view_renders_todos_and_forms_test() {
   // This is the HTML the server emits before any JavaScript runs, and what the client hydrates against.
   let model =

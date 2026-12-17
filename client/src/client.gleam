@@ -1,6 +1,7 @@
 import gleam/dict.{type Dict}
 import gleam/float
 import gleam/int
+import gleam/io
 import gleam/javascript/array
 import gleam/javascript/promise
 import gleam/json
@@ -43,11 +44,20 @@ pub fn main() {
 /// Hydration flags: the server renders the initial model into a `<script id="model">` JSON blob (see `shared/src/page.gleam`), and we decode it back into the exact model the server rendered with. Fall back to `page.initial_model()` if it's missing or malformed.
 fn initial_model_from_page() -> Model {
   case document.query_selector("#model") {
-    Error(_) -> page.initial_model()
+    Error(_) -> {
+      io.println("No model script found, starting empty")
+      page.initial_model()
+    }
     Ok(script) ->
       case json.parse(element.inner_text(script), page.model_decoder()) {
         Ok(model) -> model
-        Error(_) -> page.initial_model()
+        Error(error) -> {
+          io.println(
+            "Failed to decode server model, starting empty: "
+            <> string.inspect(error),
+          )
+          page.initial_model()
+        }
       }
   }
 }
