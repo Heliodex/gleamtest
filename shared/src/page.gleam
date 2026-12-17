@@ -123,12 +123,23 @@ pub fn field_string(fields: List(#(String, String)), name: String) -> String {
 pub fn view(model: Model) -> Element(Message) {
   // `is-dragging` is derived from the model rather than toggled on the
   // document element: the drag state already lives here, so the class can
-  // never disagree with it.
+  // never disagree with it. The root also carries the drag's pointer
+  // handlers, but only while a drag is active — attached then, they see
+  // every move that bubbles up from the list; unattached, ordinary
+  // pointer movement dispatches nothing.
   let root_attrs = [
     attribute.classes([
       #("app", True),
       #("is-dragging", option.is_some(model.motion.drag)),
     ]),
+    ..case model.motion.drag {
+      None -> []
+      Some(_) -> [
+        pointer_move_handler(),
+        pointer_release_handler("pointerup"),
+        pointer_release_handler("pointercancel"),
+      ]
+    }
   ]
   html.div(root_attrs, [
     html.h1([], [html.text("Gleam Tasks")]),
@@ -297,6 +308,36 @@ fn view_handle(busy: Bool, task: Todo) -> Element(Message) {
         html.text("⠿"),
       ]),
     ],
+  )
+}
+
+/// Pointer movement while dragging, reported to the root so moves anywhere
+/// over the app — not just over the handle — move the dragged todo. A move
+/// with no button held means the release happened outside the app, so it
+/// ends the drag rather than moving anything.
+fn pointer_move_handler() -> attribute.Attribute(Message) {
+  event.advanced("pointermove", {
+    use y <- decode.field("clientY", number_decoder())
+    use buttons <- decode.field("buttons", decode.int)
+    decode.success(event.handler(
+      case buttons {
+        0 -> PointerReleased
+        _ -> PointerMoved(y)
+      },
+      prevent_default: False,
+      stop_propagation: False,
+    ))
+  })
+}
+
+fn pointer_release_handler(name: String) -> attribute.Attribute(Message) {
+  event.advanced(
+    name,
+    decode.success(event.handler(
+      PointerReleased,
+      prevent_default: False,
+      stop_propagation: False,
+    )),
   )
 }
 

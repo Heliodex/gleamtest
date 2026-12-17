@@ -51,14 +51,10 @@ fn initial_model_from_page() -> Model {
 // UPDATE ----------------------------------------------------------------------
 
 fn init(model: Model) -> #(Model, Effect(Message)) {
-  #(
-    model,
-    effect.from(fn(dispatch) {
-      listen_pointer(fn(y) { dispatch(PointerMoved(y)) }, fn() {
-        dispatch(PointerReleased)
-      })
-    }),
-  )
+  // No window-level listeners to install: while a drag is active the root
+  // element carries pointer handlers (see `page.view`), and the handle
+  // press that starts a drag is a Lustre handler too.
+  #(model, effect.none())
 }
 
 fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
@@ -303,9 +299,6 @@ fn drop(model: Model, drag: Drag) -> #(Model, Effect(Message)) {
     )
   }
 }
-
-@external(javascript, "./drag_ffi.mjs", "listenPointer")
-fn listen_pointer(on_move: fn(Float) -> Nil, on_release: fn() -> Nil) -> Nil
 
 /// Measure every live todo slot through plinth, top to bottom. Rects include
 /// the slot's current translateY shift, so subtract the shift the model
