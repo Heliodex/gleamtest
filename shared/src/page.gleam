@@ -16,8 +16,9 @@ import lustre/element/html
 import lustre/element/keyed
 import lustre/event
 import shared.{
-  type Board, type Priority, type Project, type RpcError, type Todo, High, Low,
-  Medium,
+  type AddProjectRequest, type AddTodoRequest, type Board,
+  type DeleteProjectRequest, type EditTodoRequest, type Priority, type Project,
+  type RpcError, type Todo, High, Low, Medium,
 }
 import spring.{type Spring}
 
@@ -178,6 +179,46 @@ pub fn field_due(
   name: String,
 ) -> Option(String) {
   shared.parse_due(field_string(fields, name))
+}
+
+/// Build an add-task request from submitted form fields, so the JavaScript and no-JavaScript paths name each field once.
+pub fn add_todo_request_from_fields(
+  fields: List(#(String, String)),
+) -> AddTodoRequest {
+  shared.AddTodoRequest(
+    title: field_string(fields, "title"),
+    project_id: field_int(fields, "project_id", -1),
+    priority: field_priority(fields, "priority"),
+    due: field_due(fields, "due"),
+    notes: field_string(fields, "notes"),
+  )
+}
+
+/// Build an edit-task request from submitted form fields, so the JavaScript and no-JavaScript paths name each field once.
+pub fn edit_todo_request_from_fields(
+  fields: List(#(String, String)),
+) -> EditTodoRequest {
+  shared.EditTodoRequest(
+    id: field_int(fields, "id", -1),
+    title: field_string(fields, "title"),
+    notes: field_string(fields, "notes"),
+    priority: field_priority(fields, "priority"),
+    due: field_due(fields, "due"),
+  )
+}
+
+/// Build an add-project request from submitted form fields.
+pub fn add_project_request_from_fields(
+  fields: List(#(String, String)),
+) -> AddProjectRequest {
+  shared.AddProjectRequest(name: field_string(fields, "name"))
+}
+
+/// Build a delete-project request from submitted form fields.
+pub fn delete_project_request_from_fields(
+  fields: List(#(String, String)),
+) -> DeleteProjectRequest {
+  shared.DeleteProjectRequest(id: field_int(fields, "id", -1))
 }
 
 pub fn view(model: Model) -> Element(Message) {

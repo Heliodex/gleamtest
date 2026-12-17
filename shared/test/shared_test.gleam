@@ -307,4 +307,34 @@ pub fn field_helpers_test() {
   page.field_due([#("due", "2027-02-29")], "due") |> should.equal(None)
   page.field_due([#("due", "2028-02-29")], "due")
   |> should.equal(Some("2028-02-29"))
+
+  page.add_todo_request_from_fields([
+    #("title", "Report"),
+    #("project_id", "2"),
+    #("priority", "high"),
+    #("due", "2028-02-29"),
+    #("notes", "figures"),
+  ])
+  |> should.equal(shared.AddTodoRequest(
+    title: "Report",
+    project_id: 2,
+    priority: High,
+    due: Some("2028-02-29"),
+    notes: "figures",
+  ))
+
+  page.edit_todo_request_from_fields([
+    #("id", "9"),
+    #("title", "Report v2"),
+    #("notes", ""),
+    #("priority", "low"),
+    #("due", ""),
+  ])
+  |> should.equal(shared.EditTodoRequest(
+    id: 9,
+    title: "Report v2",
+    notes: "",
+    priority: Low,
+    due: None,
+  ))
 }

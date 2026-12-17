@@ -129,25 +129,27 @@ fn handle_request(
 
     "/todos/add" ->
       handle_todo_form(req, today, fn(fields) {
+        let request = page.add_todo_request_from_fields(fields)
         todo_store.add_todo(
           store,
-          page.field_string(fields, "title"),
-          page.field_int(fields, "project_id", -1),
-          page.field_priority(fields, "priority"),
-          page.field_due(fields, "due"),
-          page.field_string(fields, "notes"),
+          request.title,
+          request.project_id,
+          request.priority,
+          request.due,
+          request.notes,
         )
       })
 
     "/todos/edit" ->
       handle_todo_form(req, today, fn(fields) {
+        let request = page.edit_todo_request_from_fields(fields)
         todo_store.edit_todo(
           store,
-          page.field_int(fields, "id", -1),
-          page.field_string(fields, "title"),
-          page.field_string(fields, "notes"),
-          page.field_priority(fields, "priority"),
-          page.field_due(fields, "due"),
+          request.id,
+          request.title,
+          request.notes,
+          request.priority,
+          request.due,
         )
       })
 
@@ -172,12 +174,18 @@ fn handle_request(
 
     "/projects/add" ->
       handle_todo_form(req, today, fn(fields) {
-        todo_store.add_project(store, page.field_string(fields, "name"))
+        todo_store.add_project(
+          store,
+          page.add_project_request_from_fields(fields).name,
+        )
       })
 
     "/projects/delete" ->
       handle_todo_form(req, today, fn(fields) {
-        todo_store.delete_project(store, page.field_int(fields, "id", -1))
+        todo_store.delete_project(
+          store,
+          page.delete_project_request_from_fields(fields).id,
+        )
       })
 
     "/styles.css" ->

@@ -28,9 +28,8 @@ import plinth/browser/window
 import rpc_client
 import shared.{
   type AddProjectRequest, type AddTodoRequest, type DeleteProjectRequest,
-  type EditTodoRequest, type Todo, AddProjectRequest, AddTodoRequest,
-  DeleteProjectRequest, DeleteTodoRequest, EditTodoRequest, MoveTodoRequest,
-  ToggleTodoRequest,
+  type EditTodoRequest, type Todo, AddProjectRequest, DeleteTodoRequest,
+  MoveTodoRequest, ToggleTodoRequest,
 }
 import spring.{type Spring}
 
@@ -77,7 +76,8 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
       case model.busy {
         True -> #(model, effect.none())
         False -> {
-          let title = case string.trim(page.field_string(fields, "title")) {
+          let request = page.add_todo_request_from_fields(fields)
+          let title = case string.trim(request.title) {
             "" -> string.trim(model.draft)
             trimmed -> trimmed
           }
@@ -88,13 +88,13 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
             )
             _ -> #(
               Model(..model, busy: True, error: None),
-              call_add(AddTodoRequest(
-                title:,
-                project_id: page.field_int(fields, "project_id", -1),
-                priority: page.field_priority(fields, "priority"),
-                due: page.field_due(fields, "due"),
-                notes: string.trim(page.field_string(fields, "notes")),
-              )),
+              call_add(
+                shared.AddTodoRequest(
+                  ..request,
+                  title:,
+                  notes: string.trim(request.notes),
+                ),
+              ),
             )
           }
         }
@@ -103,30 +103,32 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
     UserSubmittedEditForm(fields) ->
       case model.busy {
         True -> #(model, effect.none())
-        False ->
-          case string.trim(page.field_string(fields, "title")) {
+        False -> {
+          let request = page.edit_todo_request_from_fields(fields)
+          case string.trim(request.title) {
             "" -> #(
               Model(..model, error: Some("Title cannot be empty.")),
               effect.none(),
             )
             title -> #(
               Model(..model, busy: True, error: None),
-              call_edit(EditTodoRequest(
-                id: page.field_int(fields, "id", -1),
-                title:,
-                notes: string.trim(page.field_string(fields, "notes")),
-                priority: page.field_priority(fields, "priority"),
-                due: page.field_due(fields, "due"),
-              )),
+              call_edit(
+                shared.EditTodoRequest(
+                  ..request,
+                  title:,
+                  notes: string.trim(request.notes),
+                ),
+              ),
             )
           }
+        }
       }
 
     UserSubmittedAddProjectForm(fields) ->
       case model.busy {
         True -> #(model, effect.none())
         False ->
-          case string.trim(page.field_string(fields, "name")) {
+          case string.trim(page.add_project_request_from_fields(fields).name) {
             "" -> #(
               Model(..model, error: Some("Project name cannot be empty.")),
               effect.none(),
@@ -143,9 +145,7 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
         True -> #(model, effect.none())
         False -> #(
           Model(..model, busy: True, error: None),
-          call_delete_project(
-            DeleteProjectRequest(id: page.field_int(fields, "id", -1)),
-          ),
+          call_delete_project(page.delete_project_request_from_fields(fields)),
         )
       }
 

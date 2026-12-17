@@ -95,8 +95,8 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 
 ## 14. Form handling is duplicated across both request paths
 
-- **Status:** open
-- **Evidence:** Field names and conversions are restated when server forms were added in **shared/src/page.gleam**, **server/src/server.gleam**, and **client/src/client.gleam**.
+- **Status:** fixed in this repository
+- **Evidence:** Field names and conversions were restated in **shared/src/page.gleam**, **server/src/server.gleam**, and **client/src/client.gleam**. The `add_todo_request_from_fields`, `edit_todo_request_from_fields`, `add_project_request_from_fields`, and `delete_project_request_from_fields` helpers in **shared/src/page.gleam** now name each field once, and both paths build requests through them. A shared test covers the conversion.
 - **Impact:** A new field must be remembered in 3 places, and the JavaScript and no-JavaScript paths can drift apart without a compile error in the form definitions.
 - **Suggested fix:** Field parsing helpers should be expanded so that each field is named once, or form definitions should be generated from the request types.
 
