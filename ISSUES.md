@@ -67,8 +67,8 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 
 ## 10. Static file serving allows path traversal
 
-- **Status:** open
-- **Evidence:** A `TODO` comment at the `.mjs` serving branch in **server/src/server.gleam** records that a path with many `../` segments may escape the client build directory.
+- **Status:** fixed in this repository
+- **Evidence:** The `.mjs` serving branch in **server/src/server.gleam** now rejects any requested path with a parent-directory segment. The fix was verified against a running server: a normal module request returned 200, and a traversal request for an existing file outside the client build directory returned 404.
 - **Impact:** Files outside the intended directory may be readable by anyone who can reach the server.
 - **Suggested fix:** The requested path should be normalised and checked against the build directory before any file is read.
 

@@ -7,6 +7,7 @@ import gleam/http/response.{Response}
 import gleam/int
 import gleam/io
 import gleam/json
+import gleam/list
 import gleam/string
 import gleam/time/calendar
 import gleam/time/timestamp
@@ -190,10 +191,16 @@ fn handle_request(
         Error(Nil) ->
           case string.ends_with(req.path, ".mjs") {
             True ->
-              // TODO: possible security issue if the path contains loads of ../s
-              loadfile("../client/build/dev/javascript/" <> req.path, [
-                #("Content-Type", "application/javascript"),
-              ])
+              // Requested paths with a parent-directory segment are rejected, so the build directory cannot be escaped.
+              case
+                list.any(string.split(req.path, "/"), fn(part) { part == ".." })
+              {
+                True -> string_response(404, "Not found", [])
+                False ->
+                  loadfile("../client/build/dev/javascript/" <> req.path, [
+                    #("Content-Type", "application/javascript"),
+                  ])
+              }
             _ -> string_response(404, "Not found", [])
           }
       }
