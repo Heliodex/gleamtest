@@ -109,8 +109,8 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 
 ## 16. Lustre option and textarea contents are plain strings
 
-- **Status:** open, minor
-- **Evidence:** `html.option` and `html.textarea` take a plain string as content, unlike `html.button` and `html.span`, which take element lists. Several type errors were produced while the add and edit forms were written.
+- **Status:** worked around in this repository for options; upstream consistency still open
+- **Evidence:** `html.option` and `html.textarea` take a plain string as content, unlike `html.button` and `html.span`, which take element lists. Several type errors were produced while the add and edit forms were written. Options in **shared/src/page.gleam** are now built through the `labelled_option` helper, so the string form appears in 1 place.
 - **Impact:** Form code is written differently from the rest of the view, and the compiler errors do not state the expected content type clearly.
 - **Suggested fix:** The content types should be aligned, or the documentation should state the string form prominently for these 2 elements.
 

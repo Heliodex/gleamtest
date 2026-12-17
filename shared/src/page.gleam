@@ -387,14 +387,21 @@ fn default_project_id(model: Model) -> Int {
   }
 }
 
+/// One `<option>` element. Lustre takes plain-string content for options, unlike other elements, so the form lives in this 1 helper.
+fn labelled_option(
+  value: String,
+  selected: Bool,
+  label: String,
+) -> Element(Message) {
+  html.option([attribute.value(value), attribute.selected(selected)], label)
+}
+
 fn project_options(model: Model) -> List(Element(Message)) {
   let default = default_project_id(model)
   list.map(model.projects, fn(project) {
-    html.option(
-      [
-        attribute.value(int.to_string(project.id)),
-        attribute.selected(project.id == default),
-      ],
+    labelled_option(
+      int.to_string(project.id),
+      project.id == default,
       project.name,
     )
   })
@@ -410,11 +417,9 @@ fn priority_label(priority: Priority) -> String {
 
 fn priority_options(selected: Priority) -> List(Element(Message)) {
   list.map([Low, Medium, High], fn(priority) {
-    html.option(
-      [
-        attribute.value(shared.priority_to_string(priority)),
-        attribute.selected(priority == selected),
-      ],
+    labelled_option(
+      shared.priority_to_string(priority),
+      priority == selected,
       priority_label(priority),
     )
   })
@@ -523,25 +528,11 @@ fn view_controls(model: Model) -> Element(Message) {
     html.label([attribute.class("controls__field")], [
       html.text("Status "),
       html.select([event.on_change(UserChangedStatusFilter)], [
-        html.option(
-          [
-            attribute.value("all"),
-            attribute.selected(model.status_filter == AllTasks),
-          ],
-          "All",
-        ),
-        html.option(
-          [
-            attribute.value("active"),
-            attribute.selected(model.status_filter == ActiveTasks),
-          ],
-          "Active",
-        ),
-        html.option(
-          [
-            attribute.value("completed"),
-            attribute.selected(model.status_filter == CompletedTasks),
-          ],
+        labelled_option("all", model.status_filter == AllTasks, "All"),
+        labelled_option("active", model.status_filter == ActiveTasks, "Active"),
+        labelled_option(
+          "completed",
+          model.status_filter == CompletedTasks,
           "Completed",
         ),
       ]),
@@ -549,25 +540,15 @@ fn view_controls(model: Model) -> Element(Message) {
     html.label([attribute.class("controls__field")], [
       html.text("Sort "),
       html.select([event.on_change(UserChangedSortOrder)], [
-        html.option(
-          [
-            attribute.value("manual"),
-            attribute.selected(model.sort_order == ManualOrder),
-          ],
+        labelled_option(
+          "manual",
+          model.sort_order == ManualOrder,
           "Manual order",
         ),
-        html.option(
-          [
-            attribute.value("due"),
-            attribute.selected(model.sort_order == DueOrder),
-          ],
-          "Due date",
-        ),
-        html.option(
-          [
-            attribute.value("priority"),
-            attribute.selected(model.sort_order == PriorityOrder),
-          ],
+        labelled_option("due", model.sort_order == DueOrder, "Due date"),
+        labelled_option(
+          "priority",
+          model.sort_order == PriorityOrder,
           "Priority",
         ),
       ]),
