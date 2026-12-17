@@ -16,7 +16,7 @@ pub fn hello_world_test() {
 }
 
 pub fn todo_store_crud_test() {
-  let store = todo_store.start()
+  let store = todo_store.start_at(":memory:")
 
   todo_store.list_todos(store)
   |> should.equal([

@@ -4,3 +4,4 @@
 /server/build
 /shared/build
 erl_crash.dump
+/server/data/
