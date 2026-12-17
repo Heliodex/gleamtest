@@ -11,8 +11,8 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 
 ## 2. Plinth focus cannot suppress scrolling
 
-- **Status:** open
-- **Evidence:** The keyboard reorder path restores focus to a moved handle through `element.focus`. The previous hand-written implementation passed `preventScroll: true`, yet the Plinth binding accepts no options.
+- **Status:** worked around in this repository; upstream binding still open
+- **Evidence:** The keyboard reorder path restores focus to a moved handle through `element.focus`. The previous hand-written implementation passed `preventScroll: true`, yet the Plinth binding accepts no options. The client in **client/src/client.gleam** now records the window scroll position before focusing, and restores it afterwards if focusing moved it. The workaround was verified in a browser with a 500px-high viewport: the scroll position was unchanged through 2 keyboard nudges, and focus stayed on the moved handle.
 - **Impact:** A focus restoration may scroll the page unexpectedly on a short viewport.
 - **Suggested fix:** The Plinth `focus` binding should accept an options value, or a `focus_preventing_scroll` variant should be provided.
 

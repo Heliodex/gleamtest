@@ -448,7 +448,25 @@ fn refocus_handle(id: Int) -> Effect(Message) {
     let selector =
       ".todo-slot[data-id=\"" <> int.to_string(id) <> "\"] .todo__handle"
     case document.query_selector(selector) {
-      Ok(handle) -> element.focus(handle)
+      Ok(handle) -> {
+        // Plinth focus takes no options, so the scroll position is restored if focusing moved it.
+        let before_x = window.scroll_x(window.self())
+        let before_y = window.scroll_y(window.self())
+        element.focus(handle)
+        case
+          window.scroll_x(window.self()) == before_x
+          && window.scroll_y(window.self()) == before_y
+        {
+          True -> Nil
+          False ->
+            element.scroll_to(
+              document.body(),
+              int.to_float(before_y),
+              int.to_float(before_x),
+              "instant",
+            )
+        }
+      }
       Error(_) -> Nil
     }
   })
