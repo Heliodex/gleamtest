@@ -56,15 +56,15 @@ pub fn field_string(fields: List(#(String, String)), name: String) -> String {
 }
 
 pub fn view(model: Model) -> Element(Message) {
-  html.div([], [
+  html.div([attribute.class("app")], [
     html.h1([], [html.text("Gleam Tasks")]),
     case model.error {
-      Some(error) ->
-        html.p([attribute.style("color", "red")], [html.text(error)])
+      Some(error) -> html.p([attribute.class("error")], [html.text(error)])
       None -> none()
     },
     html.form(
       [
+        attribute.class("add-form"),
         attribute.method("post"),
         attribute.action("/todos/add"),
         event.on_submit(UserSubmittedAddForm),
@@ -84,60 +84,74 @@ pub fn view(model: Model) -> Element(Message) {
       ],
     ),
     case model.todos {
-      [] -> html.p([], [html.text("No tasks yet. Add one above!")])
-      todos -> html.ul([], list.map(todos, view_todo(model.busy, _)))
+      [] ->
+        html.p([attribute.class("empty")], [
+          html.text("No tasks yet. Add one above!"),
+        ])
+      todos ->
+        html.ul(
+          [attribute.class("todo-list")],
+          list.map(todos, view_todo(model.busy, _)),
+        )
     },
   ])
 }
 
 fn view_todo(busy: Bool, task: Todo) -> Element(Message) {
-  let decoration = case task.done {
-    True -> "line-through"
-    False -> "none"
+  let item_class = case task.done {
+    True -> "todo todo--done"
+    False -> "todo"
   }
   let toggle_label = case task.done {
     True -> "Undo"
     False -> "Done"
   }
 
-  html.li([], [
-    html.span([attribute.style("text-decoration", decoration)], [
+  html.li([attribute.class(item_class)], [
+    html.span([attribute.class("todo__title")], [
       html.text(task.title),
     ]),
-    html.form(
-      [
-        attribute.method("post"),
-        attribute.action("/todos/toggle"),
-        event.on_submit(UserSubmittedToggleForm),
-      ],
-      [
-        html.input([
-          attribute.type_("hidden"),
-          attribute.name("id"),
-          attribute.value(int.to_string(task.id)),
-        ]),
-        html.button([attribute.type_("submit"), attribute.disabled(busy)], [
-          html.text(toggle_label),
-        ]),
-      ],
-    ),
-    html.form(
-      [
-        attribute.method("post"),
-        attribute.action("/todos/delete"),
-        event.on_submit(UserSubmittedDeleteForm),
-      ],
-      [
-        html.input([
-          attribute.type_("hidden"),
-          attribute.name("id"),
-          attribute.value(int.to_string(task.id)),
-        ]),
-        html.button([attribute.type_("submit"), attribute.disabled(busy)], [
-          html.text("Delete"),
-        ]),
-      ],
-    ),
+    html.div([attribute.class("todo__actions")], [
+      html.form(
+        [
+          attribute.method("post"),
+          attribute.action("/todos/toggle"),
+          event.on_submit(UserSubmittedToggleForm),
+        ],
+        [
+          html.input([
+            attribute.type_("hidden"),
+            attribute.name("id"),
+            attribute.value(int.to_string(task.id)),
+          ]),
+          html.button([attribute.type_("submit"), attribute.disabled(busy)], [
+            html.text(toggle_label),
+          ]),
+        ],
+      ),
+      html.form(
+        [
+          attribute.method("post"),
+          attribute.action("/todos/delete"),
+          event.on_submit(UserSubmittedDeleteForm),
+        ],
+        [
+          html.input([
+            attribute.type_("hidden"),
+            attribute.name("id"),
+            attribute.value(int.to_string(task.id)),
+          ]),
+          html.button(
+            [
+              attribute.type_("submit"),
+              attribute.class("todo__delete"),
+              attribute.disabled(busy),
+            ],
+            [html.text("Delete")],
+          ),
+        ],
+      ),
+    ]),
   ])
 }
 

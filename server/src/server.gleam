@@ -42,10 +42,14 @@ fn page_shell(model: page.Model) -> String {
     html.html([attribute.lang("en-GB")], [
       html.head([], [
         html.title([], "Gleam Tasks"),
-        html.style(
-          [],
-          "body { background: black; color: white; font-family: sans-serif; } form { display: inline; } li { margin: 0.5em 0; } span { margin-right: 0.5em; }",
-        ),
+        html.meta([
+          attribute.name("viewport"),
+          attribute.content("width=device-width, initial-scale=1"),
+        ]),
+        html.link([
+          attribute.rel("stylesheet"),
+          attribute.href("/styles.css"),
+        ]),
         html.script(
           [attribute.type_("application/json"), attribute.id("model")],
           json.to_string(page.model_to_json(model)),
@@ -114,6 +118,11 @@ fn handle_request(store: Store, routes, req: Request(Connection)) {
       handle_todo_form(req, fn(fields) {
         todo_store.delete_todo(store, page.field_int(fields, "id", -1))
       })
+
+    "/styles.css" ->
+      loadfile("../client/static/styles.css", [
+        #("Content-Type", "text/css; charset=utf-8"),
+      ])
 
     _ ->
       case rpc_server.dispatch(routes, req) {
