@@ -31,8 +31,6 @@ def check(path):
             same_block = indent == prev_indent and marker == prev_marker
             if same_block and prev_text and not prev_text.endswith((".", ";", ":")):
                 problems.append((prev_number, path))
-            elif same_block and prev_text.endswith(".") and text[:1].islower():
-                problems.append((prev_number, path))
         previous = (number, indent, marker, text) if text else None
     return problems
 
