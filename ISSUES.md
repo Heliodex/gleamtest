@@ -88,8 +88,8 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 
 ## 13. Reduced-motion support requires `!important`
 
-- **Status:** open
-- **Evidence:** The media query in **client/static/styles.css** must override inline styles that are set on every animation frame, and the existing comment records that only `!important` can do so.
+- **Status:** fixed in this repository
+- **Evidence:** The media query in **client/static/styles.css** must override inline styles that are set on every animation frame, and the existing comment records that only `!important` can do so. Spring values are now published as CSS variables, and the stylesheet consumes them, so the reduced-motion block overrides the consuming properties directly. The fix was verified in a browser with reduced motion emulated: transform and transition computed values were `none` and `0s` on a newly added task, with no `!important` remaining in the stylesheet.
 - **Impact:** The stylesheet conflicts with the rule that `!important` should be avoided, and honours reduced motion by fighting the animation loop rather than stopping it.
 - **Suggested fix:** The client should check the reduced-motion preference and stop the frame loop, or the styles should be driven through CSS variables that the media query can override.
 
@@ -102,8 +102,8 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 
 ## 15. The stylesheet relies on margins for spacing
 
-- **Status:** open
-- **Evidence:** Margin declarations were counted in 11 places in **client/static/styles.css** after the revamp, including the slot spacing that the drag measurement depends on. The revamp removed the `!important` cursor rule during dragging, which was replaced by a more specific selector.
+- **Status:** fixed in this repository
+- **Evidence:** Margin declarations were counted in 11 places in **client/static/styles.css** after the revamp, including the slot spacing that the drag measurement depends on. The revamp removed the `!important` cursor rule during dragging, which was replaced by a more specific selector. Slot spacing now lives in padding on the slot inner box, and the remaining margin declarations are the browser default resets for `body`, `h1`, and the list, plus 2 negative margins that pull the reorder controls into the card padding. The fix was verified in a browser: the measured gap below each card was unchanged at 10px, and keyboard reordering still worked.
 - **Impact:** The stylesheet conflicts with the preference for padding and gaps, and spacing changes require care around the slot height calculation.
 - **Suggested fix:** Spacing should be moved to padding on the slot inner box, or to the list gap, with the measurement code adjusted accordingly.
 
@@ -134,6 +134,13 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 - **Evidence:** Adding `gleam_time` to **shared/gleam.toml** required a lock entry in **client/manifest.toml**, yet `gleam update gleam_time` refused because the package was not a direct dependency, and `gleam update` updated every client dependency to its newest permitted version. Version 1.12 of `gleam_time` also requires Gleam stdlib 1.3, unlike the locked 1.0.3, so the shared constraint was pinned below 1.12 and the lock entry was added by hand.
 - **Impact:** A small dependency addition causes unrelated version churn, or manual lockfile editing, in every package that depends on the changed package by path.
 - **Suggested fix:** `gleam update <package>` should also update transitive dependencies of path dependencies, and a targeted update mode should leave unrelated locked versions unchanged.
+
+## 22. Stopping the development script can orphan the server process
+
+- **Status:** open
+- **Evidence:** Twice during this work, **dev.sh** exited on SIGTERM while its `gleam run` child and the Erlang BEAM process survived and kept port 4000 occupied, so the next server failed with `Eaddrinuse`. Killing the script process directly was not always sufficient, because the script was started through a compound shell command in 1 case, and the group kill in `stop_server` did not reach the BEAM process in the other case.
+- **Impact:** A stale server can silently serve old code to the next development session.
+- **Suggested fix:** The script should stop the server by process group and verify that the port is free, or the server should be launched directly without the `gleam run` wrapper, through the compiled Erlang entry point.
 
 ## 19. Guards cannot call functions
 

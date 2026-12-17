@@ -661,8 +661,8 @@ fn view_slot(model: Model, task: Todo, leaving: Bool) -> Element(Message) {
       let p = spring.position
       let shown = float.clamp(p, min: 0.0, max: 1.0)
       [
-        attribute.style("grid-template-rows", float.to_string(shown) <> "fr"),
-        attribute.style("opacity", float.to_string(shown)),
+        attribute.style("--rows", float.to_string(shown) <> "fr"),
+        attribute.style("--opacity", float.to_string(shown)),
         attribute.style(
           "--scale",
           float.to_string(0.94 +. 0.06 *. float.max(p, 0.0)),
@@ -687,12 +687,7 @@ fn view_slot(model: Model, task: Todo, leaving: Bool) -> Element(Message) {
   }
   let shift_style = case offset == 0.0 {
     True -> []
-    False -> [
-      attribute.style(
-        "transform",
-        "translateY(" <> float.to_string(offset) <> "px)",
-      ),
-    ]
+    False -> [attribute.style("--shift", float.to_string(offset) <> "px")]
   }
 
   html.li(
