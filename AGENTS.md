@@ -1,0 +1,99 @@
+# Code style guidelines
+
+- Replace em-dashes (—) with en-dashes (–) in text or comments
+	- Use em-dashes only as an explicit empty placeholder value
+- Replace en-dashes (–) with hyphens (-) in numerical or temporal ranges
+
+## CSS
+
+- Avoid `!important` where possible
+	- Avoid the equivalent `!` suffix in Tailwind classes
+- Avoid margins where possible
+	- Replace with padding or gaps where spacing is needed
+	- Replace with flex or grid for centreing
+	- If needing negative margins for funky tricks, OK
+- Use canonical Tailwind classes, like `w-36` instead of `w-[9rem]`
+- In the rare case where something is more concise in standard CSS than in Tailwind, write it in standard CSS
+
+## Comments
+
+- Do not hard-wrap. Never split a sentence over multiple lines
+	- If the new line is after a semicolon or is a new sentence, OK
+
+## Prose
+
+Use these guidelines in documentation or doc-comments. Regular code comments and commit messages need not abide by these.
+
+- Use Standard Scottish English for all spelling and grammar
+	- colour > color, flavour > flavor
+	- centre > center, metre > meter
+	- fulfil > fulfill
+	- travelled > traveled, cancelled > canceled, journalled > journaled
+	- organise > organize, standardise > standardize
+	- dialogue > dialog, catalogue > catalog, analogue > analog
+	- closeable > closable
+	- manoeuvre > maneuver
+	- Exceptions:
+		- Where required by specification (such as CSS `color`, HTTP `Authorization`) 
+		- When differentiating between homophone words (see below)
+		- When specifically referring to the Mercury Catalog page, which must be spelled as 'Catalog'
+- Use the serial comma in lists of 3 or more items
+- Avoid grammatical contractions
+	- Do not > don't, cannot > can't, will not > won't
+- Use spelling to differentiate between homophone words
+	- In the case of words which have separate verb and noun forms:
+		- 'licence' as a noun, 'license' as a verb – "licensed under a licence"
+		- 'practice' as a noun, 'practise' as a verb – "they practised their practice"
+		- 'gases' as a noun, 'gasses' as a verb – "the gasses gassed the area"
+	- In the case of entirely separate meanings:
+		- 'dialog' meaning "UI popup/modal", 'dialogue' meaning "conversation"
+		- 'program' meaning "computer program", 'programme' meaning "planned sequence" or "broadcasted presentation"
+- Use correct plurals
+	- formulae > formulas
+	- media > mediums
+	- indices > indexes
+	- corpora > corpuses
+- Capitalise references to specific services as part of Mercury
+	- The Site, the Orbiter, the Studio & Client
+	- Leave references uncapitalised when referring to generic terms
+		- This includes references to similar studio & client applications, like the ones Mercury's Studio & Client are based on, when not explicitly part of Mercury
+- Use bold text rather than code formatting for file paths, unless used in code such as a shell command
+	- **/dev/null** > `/dev/null`
+- Use double quotes for referencing text, use single quotes for introducing a term where necessary
+- Use incidental relative clauses over restrictive relative clauses when referring to items that there are only 1 instance of that item
+	- Always use relative pronouns in relative clauses
+		- "the script that this runs"/"the script which this runs" > "the script this runs"
+- Always use correlative adverbs
+	- "if this then that" > "if this, that"
+- Prefer "though", "however", and "yet" over "but"
+- Prefer digits over words for all numbers
+	- 1, 2, 3... > one, two, three...
+	- 1st, 2nd, 3rd... > first, second, third...
+	- 'one' can be used as a pronoun or for specifying rather than counting, such as "one script" or "one of the scripts"
+- Prefer comparative over negative contrast constructions
+	- "this happens rather than that"/"this happens instead of that" > "this happens, not that"
+- Prefer passive over active voice
+	- "once the script is run" > "once someone runs the script"
+- If using a list and having nested logical connectives, use '&' and '/' instead of 'and' and 'or' in nested list items to avoid ambiguity
+	- The symbol forms bind closer than their word forms
+	- Separate '&' with spaces on either side,  '/' should not have spaces on either side
+	- "Builtins & Hardcoded assets, Corescripts/Loadscripts, and render scripts"
+	- "Builtins/Hardcoded assets, Corescripts/Loadscripts, or render scripts"
+- If using a list and having nested lists, use ';' instead of ',' to separate the top-level list items
+	- The nested logical connectives rule should also be used for clarity
+	- "Builtins, Hardcoded assets, & other assets; Corescripts, Loadscripts, & Render scripts; and Plugins, Dependencies, & Libraries.
+- Use 'a' or 'an' before an initialism or acronym as if it were a normal word
+	- "a XML file" > "an XML file", "a HTML page" > "an HTML page"
+	- "an API" > "a API", "an AI model" > "a AI model"
+- Prefer hyphenated over non-hyphenated compound terms
+	- "server-side" > "serverside"
+- Prefer base-10 units for storage and memory sizes, and separate with spaces from the number
+	- "10 GB" > "10GB"
+	- "10 GB" > "9.31 GiB"
+	- Use base-2 units where quoting from somewhere that uses them: "as seen in this screenshot, the file is 9.31 GiB in size"
+
+Ignore all of these rules when quoting direct output.
+
+## Commits
+
+Avoid using conventional commits.
