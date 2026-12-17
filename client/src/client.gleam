@@ -130,7 +130,7 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
               drag: Some(drag),
               shifts: dict.delete(model.motion.shifts, id),
             )
-          #(Model(..model, motion:), set_dragging(True))
+          #(Model(..model, motion:), effect.none())
         }
       }
 
@@ -155,7 +155,7 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
         None -> #(model, effect.none())
         Some(drag) -> {
           let #(model, effects) = drop(model, drag)
-          #(model, effect.batch([set_dragging(False), effects]))
+          #(model, effects)
         }
       }
 
@@ -307,9 +307,6 @@ fn drop(model: Model, drag: Drag) -> #(Model, Effect(Message)) {
 @external(javascript, "./drag_ffi.mjs", "listenPointer")
 fn listen_pointer(on_move: fn(Float) -> Nil, on_release: fn() -> Nil) -> Nil
 
-@external(javascript, "./drag_ffi.mjs", "setDragging")
-fn do_set_dragging(value: Bool) -> Nil
-
 /// Measure every live todo slot through plinth, top to bottom. Rects include
 /// the slot's current translateY shift, so subtract the shift the model
 /// applied (from `shifts`) to get the resting layout the drag maths assumes.
@@ -350,10 +347,6 @@ fn measure(
   to_message: fn(List(Slot)) -> Message,
 ) -> Effect(Message) {
   effect.from(fn(dispatch) { dispatch(to_message(measure_slots(shifts))) })
-}
-
-fn set_dragging(value: Bool) -> Effect(Message) {
-  effect.from(fn(_) { do_set_dragging(value) })
 }
 
 /// Moving a keyed node in the DOM can drop focus, so put it back on the handle once the new order has painted.

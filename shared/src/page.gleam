@@ -121,7 +121,16 @@ pub fn field_string(fields: List(#(String, String)), name: String) -> String {
 }
 
 pub fn view(model: Model) -> Element(Message) {
-  html.div([attribute.class("app")], [
+  // `is-dragging` is derived from the model rather than toggled on the
+  // document element: the drag state already lives here, so the class can
+  // never disagree with it.
+  let root_attrs = [
+    attribute.classes([
+      #("app", True),
+      #("is-dragging", option.is_some(model.motion.drag)),
+    ]),
+  ]
+  html.div(root_attrs, [
     html.h1([], [html.text("Gleam Tasks")]),
     case model.error {
       Some(error) -> html.p([attribute.class("error")], [html.text(error)])
