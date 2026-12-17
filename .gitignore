@@ -4,4 +4,8 @@
 /apps/todo/server/build
 /apps/todo/shared/build
 erl_crash.dump
+/packages/remote/build
+/packages/remote_client/build
+/packages/remote_server/build
+/packages/springs/build
 /apps/todo/server/data/

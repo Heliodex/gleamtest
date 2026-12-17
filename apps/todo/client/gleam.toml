@@ -4,6 +4,8 @@ target = "javascript"
 
 [dependencies]
 shared = { path = "../shared" }
+remote_client = { path = "../../../packages/remote_client" }
+springs = { path = "../../../packages/springs" }
 gleam_stdlib = ">= 1.0.3 and < 2.0.0"
 gleam_http = ">= 4.3.0 and < 5.0.0"
 gleam_fetch = ">= 1.4.0 and < 2.0.0"

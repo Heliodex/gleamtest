@@ -1,0 +1,8 @@
+name = "remote"
+version = "0.1.0"
+description = "Typed remote functions with bundled codecs, shared by a Gleam client and server"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.3 and < 2.0.0"
+gleam_json = ">= 3.0.0 and < 4.0.0"
+

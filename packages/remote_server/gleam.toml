@@ -1,0 +1,10 @@
+name = "remote_server"
+version = "0.1.0"
+description = "Server half of the remote package: dispatch RemoteFunc values over Mist"
+
+[dependencies]
+remote = { path = "../remote" }
+gleam_stdlib = ">= 1.0.3 and < 2.0.0"
+gleam_http = ">= 4.3.0 and < 5.0.0"
+gleam_json = ">= 3.0.0 and < 4.0.0"
+mist = ">= 6.0.3 and < 7.0.0"

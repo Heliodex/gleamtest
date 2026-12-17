@@ -3,6 +3,7 @@ version = "1.0.0"
 
 [dependencies]
 shared = { path = "../shared" }
+remote_server = { path = "../../../packages/remote_server" }
 gleam_stdlib = ">= 1.0.3 and < 2.0.0"
 gleam_http = ">= 4.3.0 and < 5.0.0"
 mist = ">= 6.0.3 and < 7.0.0"

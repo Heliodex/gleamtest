@@ -15,10 +15,11 @@ import lustre/element.{type Element, none}
 import lustre/element/html
 import lustre/element/keyed
 import lustre/event
+import remote.{type RpcError}
 import shared.{
   type AddProjectRequest, type AddTodoRequest, type Board,
   type DeleteProjectRequest, type EditTodoRequest, type Priority, type Project,
-  type RpcError, type Todo, High, Low, Medium,
+  type Todo, High, Low, Medium,
 }
 import spring.{type Spring}
 
