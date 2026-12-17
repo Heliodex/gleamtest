@@ -1,12 +1,13 @@
 import gleam/option.{None, Some}
 import gleeunit
 import gleeunit/should
+import glite
+import glite/config
 import shared.{
   type Board, type Project, type Todo as TodoType, Board, High, Medium, Project,
   Todo,
 }
 import simplifile
-import sqlight
 import todo_store
 
 pub fn main() -> Nil {
@@ -44,6 +45,11 @@ fn board_with(todos: List(TodoType)) -> Board {
   Board(todos:, projects: [inbox()])
 }
 
+fn unwrap_board(result: todo_store.BoardResult) -> Board {
+  let assert Ok(board) = result
+  board
+}
+
 // gleeunit test functions end in `_test`
 pub fn hello_world_test() {
   let name = "Joe"
@@ -56,9 +62,11 @@ pub fn todo_store_crud_test() {
   let store = todo_store.start_at(":memory:")
 
   todo_store.snapshot(store)
+  |> unwrap_board
   |> should.equal(board_with([seed_one(), seed_two()]))
 
   todo_store.add_todo(store, "  Buy milk  ", 1, Medium, None, "")
+  |> unwrap_board
   |> should.equal(
     board_with([seed_one(), seed_two(), task(3, "Buy milk", False)]),
   )
@@ -68,6 +76,7 @@ pub fn todo_store_crud_test() {
   |> should.equal(todo_store.snapshot(store))
 
   todo_store.toggle_todo(store, 2)
+  |> unwrap_board
   |> should.equal(
     board_with([
       seed_one(),
@@ -77,6 +86,7 @@ pub fn todo_store_crud_test() {
   )
 
   todo_store.move_todo(store, 3, 0)
+  |> unwrap_board
   |> should.equal(
     board_with([
       task(3, "Buy milk", False),
@@ -86,6 +96,7 @@ pub fn todo_store_crud_test() {
   )
 
   todo_store.move_todo(store, 3, 2)
+  |> unwrap_board
   |> should.equal(
     board_with([
       seed_one(),
@@ -95,6 +106,7 @@ pub fn todo_store_crud_test() {
   )
 
   todo_store.delete_todo(store, 1)
+  |> unwrap_board
   |> should.equal(
     board_with([Todo(..seed_two(), done: True), task(3, "Buy milk", False)]),
   )
@@ -122,6 +134,7 @@ pub fn todo_store_survives_restart_test() {
   // A fresh store on the same file sees the same rows, in the same order.
   let restarted = todo_store.start_at(path)
   todo_store.snapshot(restarted)
+  |> unwrap_board
   |> should.equal(
     board_with([
       Todo(..task(3, "Buy milk", False), notes: "oat"),
@@ -132,6 +145,7 @@ pub fn todo_store_survives_restart_test() {
 
   // And the id sequence persisted too: the next todo gets id 4, not 3 again.
   todo_store.add_todo(restarted, "After restart", 1, Medium, None, "")
+  |> unwrap_board
   |> should.equal(
     board_with([
       Todo(..task(3, "Buy milk", False), notes: "oat"),
@@ -156,8 +170,9 @@ pub fn todo_store_emptied_db_is_not_reseeded_test() {
 
   // Restarting an emptied database must not resurrect the seed todos, and the next id continues the sequence instead of reusing 1 or 2.
   let restarted = todo_store.start_at(path)
-  todo_store.snapshot(restarted) |> should.equal(board_with([]))
+  todo_store.snapshot(restarted) |> unwrap_board |> should.equal(board_with([]))
   todo_store.add_todo(restarted, "Only task", 1, Medium, None, "")
+  |> unwrap_board
   |> should.equal(board_with([task(3, "Only task", False)]))
 
   todo_store.stop(restarted)
@@ -169,9 +184,10 @@ pub fn todo_store_migrates_v1_test() {
   remove_db_files(path)
 
   // Build a version 1 file directly: the old schema, 2 rows out of id order by position, and user_version 1.
-  let assert Ok(conn) = sqlight.open(path)
+  let assert Ok(conn) = glite.connect(config.new(path))
   let assert Ok(_) =
-    sqlight.exec(
+    glite.exec_script(
+      conn,
       "CREATE TABLE todos (
          id INTEGER PRIMARY KEY AUTOINCREMENT,
          title TEXT NOT NULL,
@@ -179,14 +195,14 @@ pub fn todo_store_migrates_v1_test() {
          position INTEGER NOT NULL
        );
        INSERT INTO todos (id, title, done, position) VALUES (5, 'later row', 0, 7);
-       INSERT INTO todos (id, title, done, position) VALUES (6, 'earlier row', 1, 3);
-       PRAGMA user_version = 1;",
-      on: conn,
+       INSERT INTO todos (id, title, done, position) VALUES (6, 'earlier row', 1, 3);",
     )
-  let assert Ok(_) = sqlight.close(conn)
+  let assert Ok(_) = glite.set_user_version(conn, 1)
+  let assert Ok(_) = glite.disconnect(conn)
 
   let store = todo_store.start_at(path)
   todo_store.snapshot(store)
+  |> unwrap_board
   |> should.equal(
     board_with([
       task(6, "earlier row", True),
@@ -196,6 +212,7 @@ pub fn todo_store_migrates_v1_test() {
 
   // The id sequence survives migration too: the next id is 7.
   todo_store.add_todo(store, "after migration", 1, Medium, None, "")
+  |> unwrap_board
   |> should.equal(
     board_with([
       task(6, "earlier row", True),
@@ -212,6 +229,7 @@ pub fn todo_store_projects_and_edit_test() {
   let store = todo_store.start_at(":memory:")
 
   todo_store.add_project(store, "  Work  ")
+  |> unwrap_board
   |> should.equal(
     Board(todos: [seed_one(), seed_two()], projects: [
       inbox(),
@@ -239,6 +257,7 @@ pub fn todo_store_projects_and_edit_test() {
     Some("2027-03-01"),
     "prepare figures",
   )
+  |> unwrap_board
   |> should.equal(
     Board(todos: [seed_one(), seed_two(), work_report], projects: [
       inbox(),
@@ -248,6 +267,7 @@ pub fn todo_store_projects_and_edit_test() {
 
   // A stale project id falls back to the first project instead of failing.
   todo_store.add_todo(store, "Fallback", 99, Medium, None, "")
+  |> unwrap_board
   |> should.equal(
     Board(
       todos: [seed_one(), seed_two(), task(4, "Fallback", False), work_report],
@@ -270,6 +290,7 @@ pub fn todo_store_projects_and_edit_test() {
     High,
     Some("2027-04-02"),
   )
+  |> unwrap_board
   |> should.equal(
     Board(
       todos: [seed_one(), seed_two(), task(4, "Fallback", False), edited],
@@ -279,12 +300,14 @@ pub fn todo_store_projects_and_edit_test() {
 
   // Deleting a project deletes its tasks.
   todo_store.delete_project(store, 2)
+  |> unwrap_board
   |> should.equal(
     board_with([seed_one(), seed_two(), task(4, "Fallback", False)]),
   )
 
   // The final project cannot be deleted.
   todo_store.delete_project(store, 1)
+  |> unwrap_board
   |> should.equal(
     board_with([seed_one(), seed_two(), task(4, "Fallback", False)]),
   )
@@ -299,7 +322,7 @@ pub fn todo_store_moves_within_project_test() {
   let _ = todo_store.add_todo(store, "work two", 2, Medium, None, "")
 
   // Moving a Work task to the top of Work leaves the Inbox order untouched.
-  let board = todo_store.move_todo(store, 4, 0)
+  let assert Ok(board) = todo_store.move_todo(store, 4, 0)
   board.todos
   |> should.equal([
     seed_one(),

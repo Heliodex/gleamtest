@@ -19,11 +19,10 @@ fn json_response(status: Int, body: String) -> Response(ResponseData) {
   )
 }
 
-/// Serve one `RemoteFunc`: decode the request with the decoder bundled in `shared`, run `callback`, encode the reply with its encoder. Because `func` is a single `RemoteFunc(req, res)` value, the types the callback receives and returns are the very types the client sends and expects – a mismatch is a compile error, not a runtime decoding surprise.
-pub fn handle_remote_func(
+fn handle(
   req: Request(Connection),
   func: RemoteFunc(req, res),
-  callback: fn(req) -> res,
+  callback: fn(req) -> Result(res, String),
 ) -> Response(ResponseData) {
   case mist.read_body(req, 1_000_000) {
     Error(_) -> json_response(400, "\"Failed to read request body\"")
@@ -34,13 +33,34 @@ pub fn handle_remote_func(
           case json.parse(body, func.request.decoder) {
             // Validation happens here: a malformed payload never reaches the callback.
             Error(_) -> json_response(400, "\"Failed to decode request\"")
-            Ok(in) -> {
-              let out = callback(in)
-              json_response(200, json.to_string(func.response.to_json(out)))
-            }
+            Ok(in) ->
+              case callback(in) {
+                Ok(out) ->
+                  json_response(200, json.to_string(func.response.to_json(out)))
+                Error(message) ->
+                  json_response(500, json.to_string(json.string(message)))
+              }
           }
       }
   }
+}
+
+/// Serve one `RemoteFunc`: decode the request with the decoder bundled in `shared`, run `callback`, encode the reply with its encoder. Because `func` is a single `RemoteFunc(req, res)` value, the types the callback receives and returns are the very types the client sends and expects – a mismatch is a compile error, not a runtime decoding surprise.
+pub fn handle_remote_func(
+  req: Request(Connection),
+  func: RemoteFunc(req, res),
+  callback: fn(req) -> res,
+) -> Response(ResponseData) {
+  handle(req, func, fn(in) { Ok(callback(in)) })
+}
+
+/// Serve one `RemoteFunc` whose callback can fail with a message, answered with status 500 and the message as a JSON string.
+pub fn handle_remote_func_result(
+  req: Request(Connection),
+  func: RemoteFunc(req, res),
+  callback: fn(req) -> Result(res, String),
+) -> Response(ResponseData) {
+  handle(req, func, callback)
 }
 
 /// One registered endpoint: its path plus a handler with the request/response types already erased into a closure. This is what lets endpoints with different `RemoteFunc` type parameters sit in a single list.
@@ -55,6 +75,16 @@ pub opaque type Route {
 pub fn route(func: RemoteFunc(req, res), callback: fn(req) -> res) -> Route {
   Route(path: "/api/" <> func.name, handler: fn(req) {
     handle_remote_func(req, func, callback)
+  })
+}
+
+/// Register an endpoint whose callback returns `Result`, answered with status 500 on `Error`.
+pub fn route_result(
+  func: RemoteFunc(req, res),
+  callback: fn(req) -> Result(res, String),
+) -> Route {
+  Route(path: "/api/" <> func.name, handler: fn(req) {
+    handle_remote_func_result(req, func, callback)
   })
 }
 

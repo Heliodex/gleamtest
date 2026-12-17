@@ -1,16 +1,22 @@
 //// Todos persisted in SQLite: a single process owns the only connection and everyone else asks it questions by message, so concurrent Mist handlers cannot race each other (or the connection). Mutations write to the database file first, then reply with the whole board re-read from SQLite, so a restart loses nothing.
+//// Runtime SQL failures are returned as errors to the caller, rather than crashing the store process. Startup failures still fail loudly, because a server with no usable database cannot serve anything.
+//// The glite driver reports a locked database as a typed Busy error, unlike the previous sqlight/esqlite driver, whose busy step crashed the calling process. The actor is retained because it serialises board reads and mutations in 1 place.
 
-import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None}
+import gleam/result
 import gleam/string
+import glite.{type Connection, Database, RolledBack}
+import glite/config
+import glite/decode as row
+import glite/error as glite_error
+import glite/tx
 import shared.{
   type Board, type Priority, type Project, type Todo, Board, Project, Todo,
 }
 import simplifile
-import sqlight.{type Connection}
 
 const default_path = "data/todos.db"
 
@@ -18,17 +24,21 @@ pub opaque type Store {
   Store(subject: Subject(Message))
 }
 
+/// A board snapshot, or a description of the database error that prevented it. Every store operation returns this form.
+pub type BoardResult =
+  Result(Board, String)
+
 type Message {
-  ListBoard(reply_to: Subject(Board))
-  AddProject(name: String, reply_to: Subject(Board))
-  DeleteProject(id: Int, reply_to: Subject(Board))
+  ListBoard(reply_to: Subject(BoardResult))
+  AddProject(name: String, reply_to: Subject(BoardResult))
+  DeleteProject(id: Int, reply_to: Subject(BoardResult))
   AddTodo(
     title: String,
     project_id: Int,
     priority: Priority,
     due: Option(String),
     notes: String,
-    reply_to: Subject(Board),
+    reply_to: Subject(BoardResult),
   )
   EditTodo(
     id: Int,
@@ -36,11 +46,11 @@ type Message {
     notes: String,
     priority: Priority,
     due: Option(String),
-    reply_to: Subject(Board),
+    reply_to: Subject(BoardResult),
   )
-  ToggleTodo(id: Int, reply_to: Subject(Board))
-  DeleteTodo(id: Int, reply_to: Subject(Board))
-  MoveTodo(id: Int, index: Int, reply_to: Subject(Board))
+  ToggleTodo(id: Int, reply_to: Subject(BoardResult))
+  DeleteTodo(id: Int, reply_to: Subject(BoardResult))
+  MoveTodo(id: Int, index: Int, reply_to: Subject(BoardResult))
   Shutdown(reply_to: Subject(Nil))
 }
 
@@ -74,9 +84,12 @@ pub fn stop(store: Store) -> Nil {
   call(store, Shutdown)
 }
 
+fn db_error(error: glite_error.Error) -> String {
+  glite_error.describe(error)
+}
+
 fn open_and_init(path: String) -> Connection {
-  let in_memory = path == ":memory:"
-  case in_memory {
+  case path == ":memory:" {
     False ->
       case parent_dir(path) {
         "" -> Nil
@@ -88,25 +101,22 @@ fn open_and_init(path: String) -> Connection {
     True -> Nil
   }
 
-  let assert Ok(connection) = sqlight.open(path)
-    as "todo_store: could not open database"
-  exec(connection, "PRAGMA busy_timeout = 5000")
-  case in_memory {
-    // WAL is meaningless for an in-memory database.
-    False -> exec(connection, "PRAGMA journal_mode = WAL")
-    True -> Nil
+  let cfg = case path == ":memory:" {
+    True -> config.memory()
+    False -> config.new(path)
   }
-  exec(connection, "PRAGMA synchronous = FULL")
-  exec(connection, "PRAGMA foreign_keys = ON")
+  let assert Ok(connection) = glite.connect(cfg)
+    as "todo_store: could not open database"
 
-  // The schema version is read before any table is created, so a version 1 file is recognised as version 1 and migrated, rather than being mistaken for a fresh database. Seeding happens only for a brand-new database (version 0), not for 1 emptied by deleting every todo: those are different states and only the first should get the starter tasks.
-  case schema_version(connection) {
-    0 -> {
-      create_v2_schema(connection)
-      run(connection, "INSERT INTO projects (name) VALUES (?)", [
-        sqlight.text("Inbox"),
-      ])
-      insert_seed(
+  // The schema version is read before any table is created, so a version 1 file is recognised as version 1 and migrated, rather than being mistaken for a brand-new database. Seeding happens only for a brand-new database (version 0), not for 1 emptied by deleting every todo: those are different states and only the first should get the starter tasks.
+  let _ = case glite.user_version(connection) {
+    Ok(0) -> {
+      script(connection, schema_sql())
+      let assert Ok(_) =
+        glite.exec(connection, "INSERT INTO projects (name) VALUES (?)", [
+          glite.text("Inbox"),
+        ])
+      seed(
         connection,
         "Write the Gleam Tasks app",
         "Projects, priorities, due dates and notes now survive restarts in SQLite.",
@@ -115,65 +125,56 @@ fn open_and_init(path: String) -> Connection {
         None,
         0,
       )
-      insert_seed(connection, "Ship it", "", False, shared.High, None, 1)
-      exec(connection, "PRAGMA user_version = 2")
+      seed(connection, "Ship it", "", False, shared.High, None, 1)
+      let assert Ok(_) = glite.set_user_version(connection, 2)
+      Nil
     }
-    1 -> migrate_v1_to_v2(connection)
-    2 -> create_v2_schema(connection)
-    version ->
+    Ok(1) -> migrate_v1_to_v2(connection)
+    Ok(2) -> script(connection, schema_sql())
+    Ok(version) ->
       panic as {
         "todo_store: unsupported schema version " <> int.to_string(version)
+      }
+    Error(error) ->
+      panic as {
+        "todo_store: could not read schema version: " <> db_error(error)
       }
   }
 
   connection
 }
 
-fn create_v2_schema(connection: Connection) -> Nil {
-  exec(
-    connection,
-    "CREATE TABLE IF NOT EXISTS projects (
-       id INTEGER PRIMARY KEY AUTOINCREMENT,
-       name TEXT NOT NULL
-     )",
-  )
-  exec(
-    connection,
-    "CREATE TABLE IF NOT EXISTS todos (
-       id INTEGER PRIMARY KEY AUTOINCREMENT,
-       title TEXT NOT NULL,
-       notes TEXT NOT NULL DEFAULT '',
-       done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1)),
-       priority INTEGER NOT NULL DEFAULT 1 CHECK (priority IN (0, 1, 2)),
-       due TEXT,
-       project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-       position INTEGER NOT NULL
-     )",
-  )
-  exec(
-    connection,
-    "CREATE INDEX IF NOT EXISTS todos_project_position
-       ON todos (project_id, position, id)",
-  )
+fn schema_sql() -> String {
+  "CREATE TABLE IF NOT EXISTS projects (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     name TEXT NOT NULL
+   );
+   CREATE TABLE IF NOT EXISTS todos (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     title TEXT NOT NULL,
+     notes TEXT NOT NULL DEFAULT '',
+     done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1)),
+     priority INTEGER NOT NULL DEFAULT 1 CHECK (priority IN (0, 1, 2)),
+     due TEXT,
+     project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+     position INTEGER NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS todos_project_position
+     ON todos (project_id, position, id);"
 }
 
 /// Migrate a version 1 database in 1 transaction: existing tasks keep their ids, order, and completion state, and land in a new Inbox project with neutral defaults for the new fields.
 fn migrate_v1_to_v2(connection: Connection) -> Nil {
-  exec(connection, "BEGIN IMMEDIATE")
-  exec(
+  // The table is rebuilt rather than altered, because SQLite refuses to add a REFERENCES column with a non-NULL default while foreign keys are on.
+  script(
     connection,
-    "CREATE TABLE IF NOT EXISTS projects (
+    "BEGIN IMMEDIATE;
+     CREATE TABLE IF NOT EXISTS projects (
        id INTEGER PRIMARY KEY AUTOINCREMENT,
        name TEXT NOT NULL
-     )",
-  )
-  run(connection, "INSERT INTO projects (id, name) VALUES (1, ?)", [
-    sqlight.text("Inbox"),
-  ])
-  // The table is rebuilt rather than altered, because SQLite refuses to add a REFERENCES column with a non-NULL default while foreign keys are on.
-  exec(
-    connection,
-    "CREATE TABLE todos_v2 (
+     );
+     INSERT INTO projects (id, name) VALUES (1, 'Inbox');
+     CREATE TABLE todos_v2 (
        id INTEGER PRIMARY KEY AUTOINCREMENT,
        title TEXT NOT NULL,
        notes TEXT NOT NULL DEFAULT '',
@@ -182,35 +183,20 @@ fn migrate_v1_to_v2(connection: Connection) -> Nil {
        due TEXT,
        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
        position INTEGER NOT NULL
-     )",
+     );
+     INSERT INTO todos_v2 (id, title, notes, done, priority, due, project_id, position)
+       SELECT id, title, '', done, 1, NULL, 1, position FROM todos;
+     DROP TABLE todos;
+     ALTER TABLE todos_v2 RENAME TO todos;
+     CREATE INDEX IF NOT EXISTS todos_project_position
+       ON todos (project_id, position, id);
+     COMMIT;",
   )
-  exec(
-    connection,
-    "INSERT INTO todos_v2 (id, title, notes, done, priority, due, project_id, position)
-     SELECT id, title, '', done, 1, NULL, 1, position FROM todos",
-  )
-  exec(connection, "DROP TABLE todos")
-  exec(connection, "ALTER TABLE todos_v2 RENAME TO todos")
-  exec(
-    connection,
-    "CREATE INDEX IF NOT EXISTS todos_project_position
-       ON todos (project_id, position, id)",
-  )
-  exec(connection, "PRAGMA user_version = 2")
-  exec(connection, "COMMIT")
+  let assert Ok(_) = glite.set_user_version(connection, 2)
+  Nil
 }
 
-fn schema_version(connection: Connection) -> Int {
-  let assert Ok([version]) =
-    sqlight.query("PRAGMA user_version", on: connection, with: [], expecting: {
-      use version <- decode.field(0, decode.int)
-      decode.success(version)
-    })
-    as "todo_store: could not read schema version"
-  version
-}
-
-fn insert_seed(
+fn seed(
   connection: Connection,
   title: String,
   notes: String,
@@ -219,19 +205,22 @@ fn insert_seed(
   due: Option(String),
   position: Int,
 ) -> Nil {
-  run(
-    connection,
-    "INSERT INTO todos (title, notes, done, priority, due, project_id, position)
-     VALUES (?, ?, ?, ?, ?, 1, ?)",
-    [
-      sqlight.text(title),
-      sqlight.text(notes),
-      sqlight.bool(done),
-      sqlight.int(shared.priority_to_int(priority)),
-      sqlight.nullable(sqlight.text, due),
-      sqlight.int(position),
-    ],
-  )
+  let assert Ok(_) =
+    glite.exec(
+      connection,
+      "INSERT INTO todos (title, notes, done, priority, due, project_id, position)
+       VALUES (?, ?, ?, ?, ?, 1, ?)",
+      [
+        glite.text(title),
+        glite.text(notes),
+        glite.bool(done),
+        glite.int(shared.priority_to_int(priority)),
+        glite.nullable(due, glite.text),
+        glite.int(position),
+      ],
+    )
+    as "todo_store: seed failed"
+  Nil
 }
 
 fn parent_dir(path: String) -> String {
@@ -239,56 +228,52 @@ fn parent_dir(path: String) -> String {
   list.take(parts, list.length(parts) - 1) |> string.join("/")
 }
 
-fn exec(connection: Connection, sql: String) -> Nil {
-  let assert Ok(_) = sqlight.exec(sql, on: connection)
-    as "todo_store: statement failed"
+fn script(connection: Connection, sql: String) -> Nil {
+  let assert Ok(_) = glite.exec_script(connection, sql)
+    as "todo_store: schema statement failed"
   Nil
 }
 
-/// Run one parameterised statement that returns no rows.
-fn run(
+/// Run one parameterised statement, reporting failure to the caller instead of crashing the store. Used at runtime.
+fn try_run(
   connection: Connection,
   sql: String,
-  params: List(sqlight.Value),
-) -> Nil {
-  let assert Ok(_) =
-    sqlight.query(
-      sql,
-      on: connection,
-      with: params,
-      expecting: decode.success(Nil),
-    )
-    as "todo_store: statement failed"
-  Nil
-}
-
-fn list_projects(connection: Connection) -> List(Project) {
-  let project_decoder = {
-    use id <- decode.field(0, decode.int)
-    use name <- decode.field(1, decode.string)
-    decode.success(Project(id:, name:))
+  params: List(glite.Param),
+) -> Result(Nil, String) {
+  case result.map_error(glite.exec(connection, sql, params), db_error) {
+    Ok(_) -> Ok(Nil)
+    Error(message) -> Error(message)
   }
-  let assert Ok(projects) =
-    sqlight.query(
-      "SELECT id, name FROM projects ORDER BY id",
-      on: connection,
-      with: [],
-      expecting: project_decoder,
-    )
-    as "todo_store: could not list projects"
-  projects
 }
 
-fn list_all(connection: Connection) -> List(Todo) {
+fn list_projects(connection: Connection) -> Result(List(Project), String) {
+  let project_decoder = {
+    use id <- row.element(0, row.int)
+    use name <- row.element(1, row.text)
+    row.success(Project(id:, name:))
+  }
+  result.map_error(
+    glite.query(
+      connection,
+      "SELECT id, name FROM projects ORDER BY id",
+      [],
+      project_decoder,
+    ),
+    db_error,
+  )
+}
+
+fn list_all(connection: Connection) -> Result(List(Todo), String) {
   let todo_decoder = {
-    use id <- decode.field(0, decode.int)
-    use title <- decode.field(1, decode.string)
-    use notes <- decode.field(2, decode.string)
-    use done <- decode.field(3, sqlight.decode_bool())
-    use priority <- decode.field(4, decode.int)
-    use due <- decode.field(5, decode.optional(decode.string))
-    use project_id <- decode.field(6, decode.int)
-    decode.success(Todo(
+    use id <- row.element(0, row.int)
+    use title <- row.element(1, row.text)
+    use notes <- row.element(2, row.text)
+    // The glite bool decoder accepts the 0 and 1 integers SQLite uses for booleans.
+    use done <- row.element(3, row.bool)
+    use priority <- row.element(4, row.int)
+    use due <- row.element(5, row.optional(row.text))
+    use project_id <- row.element(6, row.int)
+    row.success(Todo(
       id:,
       title:,
       notes:,
@@ -298,28 +283,35 @@ fn list_all(connection: Connection) -> List(Todo) {
       project_id:,
     ))
   }
-  let assert Ok(todos) =
-    sqlight.query(
+  result.map_error(
+    glite.query(
+      connection,
       "SELECT id, title, notes, done, priority, due, project_id
        FROM todos ORDER BY project_id, position, id",
-      on: connection,
-      with: [],
-      expecting: todo_decoder,
-    )
-    as "todo_store: could not list todos"
-  todos
+      [],
+      todo_decoder,
+    ),
+    db_error,
+  )
 }
 
-fn board(connection: Connection) -> Board {
-  Board(todos: list_all(connection), projects: list_projects(connection))
+fn board(connection: Connection) -> BoardResult {
+  case list_projects(connection) {
+    Error(message) -> Error(message)
+    Ok(projects) ->
+      result.map(list_all(connection), fn(todos) { Board(todos:, projects:) })
+  }
 }
 
 /// Resolve the requested project, falling back to the first project when the request names a project that no longer exists, because a stale form must not crash the store with a foreign-key failure.
-fn resolve_project(connection: Connection, requested: Int) -> Int {
-  let projects = list_projects(connection)
+fn resolve_project(
+  connection: Connection,
+  requested: Int,
+) -> Result(Int, String) {
+  use projects <- result.try(list_projects(connection))
   case list.any(projects, fn(project) { project.id == requested }) {
-    True -> requested
-    False -> list.first(projects) |> fn(r) { result_to_id(r) }
+    True -> Ok(requested)
+    False -> Ok(list.first(projects) |> fn(r) { result_to_id(r) })
   }
 }
 
@@ -327,6 +319,33 @@ fn result_to_id(result: Result(Project, Nil)) -> Int {
   case result {
     Ok(project) -> project.id
     Error(_) -> -1
+  }
+}
+
+fn move_in_transaction(
+  connection: Connection,
+  reordered: List(Todo),
+) -> BoardResult {
+  let outcome =
+    glite.transaction(connection, glite.Immediate, fn(tx) {
+      list.index_map(reordered, fn(item, position) {
+        result.map_error(
+          tx.exec(tx, "UPDATE todos SET position = ? WHERE id = ?", [
+            glite.int(position),
+            glite.int(item.id),
+          ]),
+          db_error,
+        )
+        |> result.map(fn(_) { Nil })
+      })
+      |> list.fold(Ok(Nil), fn(acc, update) {
+        result.try(acc, fn(_) { update })
+      })
+    })
+  case outcome {
+    Ok(_) -> board(connection)
+    Error(RolledBack(message)) -> Error(message)
+    Error(Database(error)) -> Error(db_error(error))
   }
 }
 
@@ -345,24 +364,34 @@ fn loop(subject: Subject(Message), state: State) -> Nil {
           loop(subject, state)
         }
         trimmed -> {
-          run(connection, "INSERT INTO projects (name) VALUES (?)", [
-            sqlight.text(trimmed),
-          ])
-          process.send(reply_to, board(connection))
+          let result =
+            result.try(
+              try_run(connection, "INSERT INTO projects (name) VALUES (?)", [
+                glite.text(trimmed),
+              ]),
+              fn(_) { board(connection) },
+            )
+          process.send(reply_to, result)
           loop(subject, state)
         }
       }
 
     DeleteProject(id, reply_to) -> {
       // The final project is never deleted, so a board always has somewhere for new tasks to go. The cascade removes its tasks.
-      case list.length(list_projects(connection)) > 1 {
-        True ->
-          run(connection, "DELETE FROM projects WHERE id = ?", [
-            sqlight.int(id),
-          ])
-        False -> Nil
+      let result = {
+        use projects <- result.try(list_projects(connection))
+        case list.length(projects) > 1 {
+          True ->
+            result.try(
+              try_run(connection, "DELETE FROM projects WHERE id = ?", [
+                glite.int(id),
+              ]),
+              fn(_) { board(connection) },
+            )
+          False -> board(connection)
+        }
       }
-      process.send(reply_to, board(connection))
+      process.send(reply_to, result)
       loop(subject, state)
     }
 
@@ -373,95 +402,107 @@ fn loop(subject: Subject(Message), state: State) -> Nil {
           loop(subject, state)
         }
         trimmed -> {
-          let project = resolve_project(connection, project_id)
-          run(
-            connection,
-            "INSERT INTO todos (title, notes, done, priority, due, project_id, position)
-             SELECT ?, ?, ?, ?, ?, ?,
-                    COALESCE((SELECT MAX(position) FROM todos WHERE project_id = ?), -1) + 1",
-            [
-              sqlight.text(trimmed),
-              sqlight.text(string.trim(notes)),
-              sqlight.bool(False),
-              sqlight.int(shared.priority_to_int(priority)),
-              sqlight.nullable(sqlight.text, shared.valid_due(due)),
-              sqlight.int(project),
-              sqlight.int(project),
-            ],
-          )
-          process.send(reply_to, board(connection))
+          let result = {
+            use project <- result.try(resolve_project(connection, project_id))
+            result.try(
+              try_run(
+                connection,
+                "INSERT INTO todos (title, notes, done, priority, due, project_id, position)
+                 SELECT ?, ?, ?, ?, ?, ?,
+                        COALESCE((SELECT MAX(position) FROM todos WHERE project_id = ?), -1) + 1",
+                [
+                  glite.text(trimmed),
+                  glite.text(string.trim(notes)),
+                  glite.bool(False),
+                  glite.int(shared.priority_to_int(priority)),
+                  glite.nullable(shared.valid_due(due), glite.text),
+                  glite.int(project),
+                  glite.int(project),
+                ],
+              ),
+              fn(_) { board(connection) },
+            )
+          }
+          process.send(reply_to, result)
           loop(subject, state)
         }
       }
 
     EditTodo(id, title, notes, priority, due, reply_to) -> {
-      let current =
-        list_all(connection)
-        |> list.find(fn(task) { task.id == id })
-      case current {
-        Error(_) -> Nil
-        Ok(task) -> {
-          let effective_title = case string.trim(title) {
-            "" -> task.title
-            trimmed -> trimmed
+      let result = {
+        use all <- result.try(list_all(connection))
+        case list.find(all, fn(task) { task.id == id }) {
+          Error(_) -> board(connection)
+          Ok(task) -> {
+            let effective_title = case string.trim(title) {
+              "" -> task.title
+              trimmed -> trimmed
+            }
+            result.try(
+              try_run(
+                connection,
+                "UPDATE todos SET title = ?, notes = ?, priority = ?, due = ?
+                 WHERE id = ?",
+                [
+                  glite.text(effective_title),
+                  glite.text(string.trim(notes)),
+                  glite.int(shared.priority_to_int(priority)),
+                  glite.nullable(shared.valid_due(due), glite.text),
+                  glite.int(id),
+                ],
+              ),
+              fn(_) { board(connection) },
+            )
           }
-          run(
-            connection,
-            "UPDATE todos SET title = ?, notes = ?, priority = ?, due = ?
-             WHERE id = ?",
-            [
-              sqlight.text(effective_title),
-              sqlight.text(string.trim(notes)),
-              sqlight.int(shared.priority_to_int(priority)),
-              sqlight.nullable(sqlight.text, shared.valid_due(due)),
-              sqlight.int(id),
-            ],
-          )
         }
       }
-      process.send(reply_to, board(connection))
+      process.send(reply_to, result)
       loop(subject, state)
     }
 
     ToggleTodo(id, reply_to) -> {
-      run(connection, "UPDATE todos SET done = 1 - done WHERE id = ?", [
-        sqlight.int(id),
-      ])
-      process.send(reply_to, board(connection))
+      let result =
+        result.try(
+          try_run(connection, "UPDATE todos SET done = 1 - done WHERE id = ?", [
+            glite.int(id),
+          ]),
+          fn(_) { board(connection) },
+        )
+      process.send(reply_to, result)
       loop(subject, state)
     }
 
     DeleteTodo(id, reply_to) -> {
-      run(connection, "DELETE FROM todos WHERE id = ?", [sqlight.int(id)])
-      process.send(reply_to, board(connection))
+      let result =
+        result.try(
+          try_run(connection, "DELETE FROM todos WHERE id = ?", [
+            glite.int(id),
+          ]),
+          fn(_) { board(connection) },
+        )
+      process.send(reply_to, result)
       loop(subject, state)
     }
 
     MoveTodo(id, index, reply_to) -> {
-      // Reuse the pure, shared reorder on the task's project siblings, then renumber positions to match it – all in 1 transaction so an interruption cannot leave the stored order half-moved.
-      let all = list_all(connection)
-      case list.find(all, fn(task) { task.id == id }) {
-        Error(_) -> Nil
-        Ok(task) -> {
-          let siblings = shared.todos_in_project(all, task.project_id)
-          let reordered = shared.move_todo(siblings, id, index)
-          exec(connection, "BEGIN IMMEDIATE")
-          let _ =
-            list.index_map(reordered, fn(item, position) {
-              run(connection, "UPDATE todos SET position = ? WHERE id = ?", [
-                sqlight.int(position),
-                sqlight.int(item.id),
-              ])
-            })
-          exec(connection, "COMMIT")
+      // Reuse the pure, shared reorder on the task's project siblings, then renumber positions to match it in 1 transaction, so an interruption cannot leave the stored order half-moved.
+      let result = {
+        use all <- result.try(list_all(connection))
+        case list.find(all, fn(task) { task.id == id }) {
+          Error(_) -> board(connection)
+          Ok(task) -> {
+            let siblings = shared.todos_in_project(all, task.project_id)
+            let reordered = shared.move_todo(siblings, id, index)
+            move_in_transaction(connection, reordered)
+          }
         }
       }
-      process.send(reply_to, board(connection))
+      process.send(reply_to, result)
       loop(subject, state)
     }
 
     Shutdown(reply_to) -> {
-      let _ = sqlight.close(connection)
+      let _ = glite.disconnect(connection)
       process.send(reply_to, Nil)
       Nil
     }
@@ -471,19 +512,20 @@ fn loop(subject: Subject(Message), state: State) -> Nil {
 fn call(store: Store, make_message: fn(Subject(a)) -> Message) -> a {
   let reply_to = process.new_subject()
   process.send(store.subject, make_message(reply_to))
-  let assert Ok(value) = process.receive(reply_to, 5000)
+  // Glite calls can wait up to their 10s call timeout on a locked database, so replies are awaited for longer than that.
+  let assert Ok(value) = process.receive(reply_to, 15_000)
   value
 }
 
-pub fn snapshot(store: Store) -> Board {
+pub fn snapshot(store: Store) -> BoardResult {
   call(store, ListBoard)
 }
 
-pub fn add_project(store: Store, name: String) -> Board {
+pub fn add_project(store: Store, name: String) -> BoardResult {
   call(store, fn(reply_to) { AddProject(name:, reply_to:) })
 }
 
-pub fn delete_project(store: Store, id: Int) -> Board {
+pub fn delete_project(store: Store, id: Int) -> BoardResult {
   call(store, fn(reply_to) { DeleteProject(id:, reply_to:) })
 }
 
@@ -494,7 +536,7 @@ pub fn add_todo(
   priority: Priority,
   due: Option(String),
   notes: String,
-) -> Board {
+) -> BoardResult {
   call(store, fn(reply_to) {
     AddTodo(title:, project_id:, priority:, due:, notes:, reply_to:)
   })
@@ -507,20 +549,20 @@ pub fn edit_todo(
   notes: String,
   priority: Priority,
   due: Option(String),
-) -> Board {
+) -> BoardResult {
   call(store, fn(reply_to) {
     EditTodo(id:, title:, notes:, priority:, due:, reply_to:)
   })
 }
 
-pub fn toggle_todo(store: Store, id: Int) -> Board {
+pub fn toggle_todo(store: Store, id: Int) -> BoardResult {
   call(store, fn(reply_to) { ToggleTodo(id:, reply_to:) })
 }
 
-pub fn move_todo(store: Store, id: Int, index: Int) -> Board {
+pub fn move_todo(store: Store, id: Int, index: Int) -> BoardResult {
   call(store, fn(reply_to) { MoveTodo(id:, index:, reply_to:) })
 }
 
-pub fn delete_todo(store: Store, id: Int) -> Board {
+pub fn delete_todo(store: Store, id: Int) -> BoardResult {
   call(store, fn(reply_to) { DeleteTodo(id:, reply_to:) })
 }

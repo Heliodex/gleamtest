@@ -25,15 +25,15 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 
 ## 4. sqlight connection affinity is undocumented
 
-- **Status:** worked around in this repository
-- **Evidence:** The `Connection` type is opaque, and the documentation states no rule for use from a process other than the opening process.
+- **Status:** worked around in this repository, and superseded by the driver swap in entry 9
+- **Evidence:** The `Connection` type is opaque, and the documentation states no rule for use from a process other than the opening process. Concurrent Mist handlers could not be allowed to share a connection safely, so a single actor process was retained as the owner of the only connection. The store now uses glite, whose documentation states that a connection may be shared between processes freely, while the actor is retained because it serialises board reads and mutations in 1 place.
 - **Impact:** Concurrent Mist handlers could not be allowed to share a connection safely, so a single actor process was retained as the owner of the only connection.
 - **Suggested fix:** The sqlight documentation should state the process affinity rule explicitly, or a tested connection pool should be provided.
 
 ## 5. The sqlight boolean decoder is not discoverable from its name
 
-- **Status:** open, minor
-- **Evidence:** Passing `sqlight.decode_bool` as a decoder was rejected, because the value is a function that returns a decoder and must be called.
+- **Status:** superseded by the driver swap in entry 9
+- **Evidence:** Passing `sqlight.decode_bool` as a decoder was rejected, because the value is a function that returns a decoder and must be called. The store no longer uses sqlight, and the glite bool decoder accepts the 0 and 1 integers SQLite uses for booleans, with a comment at the use site in **server/src/todo_store.gleam**.
 - **Impact:** An avoidable compile error was produced during the first SQLite implementation.
 - **Suggested fix:** The documentation example should show the called form, or the decoder should be provided as a value.
 
@@ -60,8 +60,8 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 
 ## 9. Store failures panic rather than returning errors
 
-- **Status:** open
-- **Evidence:** SQL failures in **server/src/todo_store.gleam** are handled by assertions, so a failed statement crashes the store process.
+- **Status:** fixed in this repository
+- **Evidence:** SQL failures in **server/src/todo_store.gleam** were handled by assertions, so a failed statement crashed the store process. Every store operation now returns `Result(Board, String)`, the RPC layer answers status 500 with the error as a JSON string, and the no-JavaScript form handler answers status 500 with the same message. The driver was also swapped from sqlight to glite, because a locked database crashed the sqlight/esqlite query path (an unhandled `$busy` step result) before any error could be returned, whereas glite returns a typed `Busy` error. The actor reply timeout was raised to 15 seconds, above the glite 10 second call timeout, after a locked-database test showed the 5 second await expiring first. The fix was verified against a running server with the database locked exclusively by another connection: the RPC and form write paths both returned 500 with `database error: database busy: database is locked`, the server stayed up, and a write succeeded after the lock was released.
 - **Impact:** A runtime database error would terminate the actor, and waiting callers would time out without a useful message, rather than receiving an error response.
 - **Suggested fix:** The store protocol and the remote function callbacks should carry `Result` values end to end, and the server should answer with status 500 on failure.
 
