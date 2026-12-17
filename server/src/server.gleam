@@ -36,7 +36,7 @@ fn loadfile(filename, headers) {
   }
 }
 
-/// The page, server-rendered with Lustre: the given model is rendered into `#app` (so the page has content before — or without — any JavaScript) along with the model as JSON for the client to hydrate from, plus the module script that starts it.
+/// The page, server-rendered with Lustre: the given model is rendered into `#app` (so the page has content before – or without – any JavaScript) along with the model as JSON for the client to hydrate from, plus the module script that starts it.
 fn page_shell(model: page.Model) -> String {
   let document =
     html.html([attribute.lang("en-GB")], [

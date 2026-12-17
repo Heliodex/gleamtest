@@ -9,7 +9,7 @@ import gleam/list
 
 /// A remote function: the Gleam analogue of `goweb`'s `RemoteFunc[ReqType, ResType]`.
 ///
-/// The type parameters tie a request type to its response type, and the codec functions/decoder are bundled with the endpoint, so the client and the server cannot disagree about what goes over the wire without a compile error on one side or the other. Decoding with the bundled decoder also replaces `goweb`'s `Validate()` — a payload of the wrong shape is rejected before the callback ever sees it.
+/// The type parameters tie a request type to its response type, and the codec functions/decoder are bundled with the endpoint, so the client and the server cannot disagree about what goes over the wire without a compile error on one side or the other. Decoding with the bundled decoder also replaces `goweb`'s `Validate()` – a payload of the wrong shape is rejected before the callback ever sees it.
 pub type RemoteFunc(req, res) {
   RemoteFunc(name: String, request: Codec(req), response: Codec(res))
 }
@@ -153,7 +153,7 @@ pub fn todo_list_codec() -> Codec(TodoList) {
   )
 }
 
-/// The four endpoints the task app needs. With the combinators above, each endpoint is now just its name plus one codec expression per side — a new one-field request type costs a type definition and one line here.
+/// The four endpoints the task app needs. With the combinators above, each endpoint is now just its name plus one codec expression per side – a new one-field request type costs a type definition and one line here.
 pub fn list_todos_func() -> RemoteFunc(ListTodosRequest, TodoList) {
   RemoteFunc(
     name: "ListTodos",

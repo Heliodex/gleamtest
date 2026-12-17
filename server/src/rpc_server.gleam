@@ -1,4 +1,4 @@
-//// Server half of the `RemoteFunc` machinery — the analogue of `HandleRemoteFunc` in `goweb/server/endpoints.go`.
+//// Server half of the `RemoteFunc` machinery – the analogue of `HandleRemoteFunc` in `goweb/server/endpoints.go`.
 ////
 //// Erlang-only, so it lives here rather than in `shared`: `shared` must also compile to JavaScript for the client.
 
@@ -19,7 +19,7 @@ fn json_response(status: Int, body: String) -> Response(ResponseData) {
   )
 }
 
-/// Serve one `RemoteFunc`: decode the request with the decoder bundled in `shared`, run `callback`, encode the reply with its encoder. Because `func` is a single `RemoteFunc(req, res)` value, the types the callback receives and returns are the very types the client sends and expects — a mismatch is a compile error, not a runtime decoding surprise.
+/// Serve one `RemoteFunc`: decode the request with the decoder bundled in `shared`, run `callback`, encode the reply with its encoder. Because `func` is a single `RemoteFunc(req, res)` value, the types the callback receives and returns are the very types the client sends and expects – a mismatch is a compile error, not a runtime decoding surprise.
 pub fn handle_remote_func(
   req: Request(Connection),
   func: RemoteFunc(req, res),

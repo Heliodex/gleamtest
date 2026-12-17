@@ -1,4 +1,4 @@
-//// The universal half of the page: model, messages and view. This module is rendered by the server (Erlang) into the initial HTML and hydrated by the client (JavaScript), so it must stay free of target-specific code — the update loop's effects live in the client.
+//// The universal half of the page: model, messages and view. This module is rendered by the server (Erlang) into the initial HTML and hydrated by the client (JavaScript), so it must stay free of target-specific code – the update loop's effects live in the client.
 
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode.{type Decoder}
@@ -99,7 +99,7 @@ pub fn model_with_todos(todos: List(Todo)) -> Model {
   Model(..initial_model(), todos:)
 }
 
-/// Read an integer field out of submitted form data, falling back when it's missing or not an integer — form data is untrusted input on both paths.
+/// Read an integer field out of submitted form data, falling back when it's missing or not an integer – form data is untrusted input on both paths.
 pub fn field_int(
   fields: List(#(String, String)),
   name: String,
@@ -121,7 +121,7 @@ pub fn field_string(fields: List(#(String, String)), name: String) -> String {
 }
 
 pub fn view(model: Model) -> Element(Message) {
-  // `is-dragging` is derived from the model rather than toggled on the document element: the drag state already lives here, so the class can never disagree with it. The root also carries the drag's pointer handlers, but only while a drag is active — attached then, they see every move that bubbles up from the list; unattached, ordinary pointer movement dispatches nothing.
+  // `is-dragging` is derived from the model rather than toggled on the document element: the drag state already lives here, so the class can never disagree with it. The root also carries the drag's pointer handlers, but only while a drag is active – attached then, they see every move that bubbles up from the list; unattached, ordinary pointer movement dispatches nothing.
   let root_attrs = [
     attribute.classes([
       #("app", True),
@@ -193,7 +193,7 @@ fn displayed_todos(model: Model) -> List(#(Todo, Bool)) {
   })
 }
 
-/// Each todo sits in a slot whose height, opacity and scale follow its spring. Height collapses through a one-row grid whose track goes from `0fr` to `1fr`, which animates the auto height without measuring the DOM. Opacity and height clamp to the 0–1 range; scale and lift use the raw position so the spring's overshoot reads as a small bounce.
+/// Each todo sits in a slot whose height, opacity and scale follow its spring. Height collapses through a one-row grid whose track goes from `0fr` to `1fr`, which animates the auto height without measuring the DOM. Opacity and height clamp to the 0-1 range; scale and lift use the raw position so the spring's overshoot reads as a small bounce.
 fn view_slot(model: Model, task: Todo, leaving: Bool) -> Element(Message) {
   let motion_style = case dict.get(model.motion.springs, task.id) {
     Error(_) -> []
@@ -306,7 +306,7 @@ fn view_handle(busy: Bool, task: Todo) -> Element(Message) {
   )
 }
 
-/// Pointer movement while dragging, reported to the root so moves anywhere over the app — not just over the handle — move the dragged todo. A move with no button held means the release happened outside the app, so it ends the drag rather than moving anything.
+/// Pointer movement while dragging, reported to the root so moves anywhere over the app – not just over the handle – move the dragged todo. A move with no button held means the release happened outside the app, so it ends the drag rather than moving anything.
 fn pointer_move_handler() -> attribute.Attribute(Message) {
   event.advanced("pointermove", {
     use y <- decode.field("clientY", number_decoder())

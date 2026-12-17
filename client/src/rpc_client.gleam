@@ -1,4 +1,4 @@
-//// Client half of the `RemoteFunc` machinery — the analogue of `Invoke` in `goweb/client/invoke.go`.
+//// Client half of the `RemoteFunc` machinery – the analogue of `Invoke` in `goweb/client/invoke.go`.
 ////
 //// JavaScript-only, so it lives here rather than in `shared`: `shared` must also compile to Erlang for the server.
 

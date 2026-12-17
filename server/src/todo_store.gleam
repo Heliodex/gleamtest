@@ -33,7 +33,7 @@ pub fn start() -> Store {
   start_at(default_path)
 }
 
-/// Start a store on the SQLite file at `path`, creating it (and its parent directory) if needed. `":memory:"` gives a private in-memory database, which is what tests use. The connection is opened and migrated by the caller — so a bad path fails loudly here, at startup — then handed to the store process, which is its only user from then on.
+/// Start a store on the SQLite file at `path`, creating it (and its parent directory) if needed. `":memory:"` gives a private in-memory database, which is what tests use. The connection is opened and migrated by the caller – so a bad path fails loudly here, at startup – then handed to the store process, which is its only user from then on.
 pub fn start_at(path: String) -> Store {
   let connection = open_and_init(path)
 
@@ -215,7 +215,7 @@ fn loop(subject: Subject(Message), state: State) -> Nil {
     }
 
     MoveTodo(id, index, reply_to) -> {
-      // Reuse the pure, shared reorder, then renumber positions to match it — all in one transaction so an interruption can't leave the stored order half-moved.
+      // Reuse the pure, shared reorder, then renumber positions to match it – all in one transaction so an interruption can't leave the stored order half-moved.
       let reordered = shared.move_todo(list_all(connection), id, index)
       exec(connection, "BEGIN IMMEDIATE")
       let _ =
