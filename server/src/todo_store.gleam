@@ -14,6 +14,7 @@ type Message {
   AddTodo(title: String, reply_to: Subject(List(Todo)))
   ToggleTodo(id: Int, reply_to: Subject(List(Todo)))
   DeleteTodo(id: Int, reply_to: Subject(List(Todo)))
+  MoveTodo(id: Int, index: Int, reply_to: Subject(List(Todo)))
 }
 
 type State {
@@ -78,6 +79,12 @@ fn loop(subject: Subject(Message), state: State) -> Nil {
       loop(subject, State(..state, todos:))
     }
 
+    MoveTodo(id, index, reply_to) -> {
+      let todos = shared.move_todo(state.todos, id, index)
+      process.send(reply_to, todos)
+      loop(subject, State(..state, todos:))
+    }
+
     DeleteTodo(id, reply_to) -> {
       let todos = list.filter(state.todos, fn(task) { task.id != id })
       process.send(reply_to, todos)
@@ -103,6 +110,10 @@ pub fn add_todo(store: Store, title: String) -> List(Todo) {
 
 pub fn toggle_todo(store: Store, id: Int) -> List(Todo) {
   call(store, fn(reply_to) { ToggleTodo(id:, reply_to:) })
+}
+
+pub fn move_todo(store: Store, id: Int, index: Int) -> List(Todo) {
+  call(store, fn(reply_to) { MoveTodo(id:, index:, reply_to:) })
 }
 
 pub fn delete_todo(store: Store, id: Int) -> List(Todo) {

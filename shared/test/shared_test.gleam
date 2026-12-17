@@ -108,6 +108,28 @@ pub fn spring_overshoots_slightly_test() {
   { peak.1 >. 1.0 && peak.1 <. 1.1 } |> should.be_true()
 }
 
+pub fn move_todo_test() {
+  let a = Todo(id: 1, title: "a", done: False)
+  let b = Todo(id: 2, title: "b", done: False)
+  let c = Todo(id: 3, title: "c", done: False)
+
+  shared.move_todo([a, b, c], 1, 2) |> should.equal([b, c, a])
+  shared.move_todo([a, b, c], 3, 0) |> should.equal([c, a, b])
+  shared.move_todo([a, b, c], 2, 99) |> should.equal([a, c, b])
+  shared.move_todo([a, b, c], 2, -5) |> should.equal([b, a, c])
+  shared.move_todo([a, b, c], 42, 0) |> should.equal([a, b, c])
+}
+
+pub fn move_todo_request_round_trip_test() {
+  let req = shared.MoveTodoRequest(id: 4, index: 1)
+
+  req
+  |> shared.move_todo_func().request.to_json
+  |> json.to_string
+  |> json.parse(shared.move_todo_func().request.decoder)
+  |> should.equal(Ok(req))
+}
+
 pub fn field_helpers_test() {
   page.field_int([#("id", "41")], "id", 0) |> should.equal(41)
   page.field_int([#("id", "banana")], "id", 7) |> should.equal(7)

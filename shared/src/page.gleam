@@ -33,13 +33,39 @@ pub type Motion {
     springs: Dict(Int, Spring),
     /// Todos the server has already deleted but which are still animating out, with the index they were removed from so they shrink in place.
     leaving: List(#(Int, Todo)),
+    /// Vertical offsets in px, one spring per todo being nudged out of the way of a drag or easing into its new place after a drop. At rest at 0 they are dropped.
+    shifts: Dict(Int, Spring),
+    /// The reorder in progress, if any.
+    drag: Option(Drag),
     /// Timestamp of the previous animation frame, or `None` when no frame loop is running.
     last_frame: Option(Float),
   )
 }
 
+/// A todo's slot as measured on screen when a drag starts. Heights include the gap below each card, so shifting a neighbour by the dragged slot's height lands it exactly in the vacated spot.
+pub type Slot {
+  Slot(id: Int, top: Float, height: Float)
+}
+
+pub type Drag {
+  Drag(
+    id: Int,
+    start_y: Float,
+    current_y: Float,
+    slots: List(Slot),
+    from_index: Int,
+    to_index: Int,
+  )
+}
+
 pub fn no_motion() -> Motion {
-  Motion(springs: dict.new(), leaving: [], last_frame: None)
+  Motion(
+    springs: dict.new(),
+    leaving: [],
+    shifts: dict.new(),
+    drag: None,
+    last_frame: None,
+  )
 }
 
 pub type Message {
@@ -51,6 +77,17 @@ pub type Message {
   TodoListReturned(Result(TodoList, RpcError))
   /// A `requestAnimationFrame` tick, carrying its timestamp in milliseconds.
   AnimationFrame(Float)
+  /// Pointer pressed on a todo's drag handle, at this clientY.
+  UserPressedHandle(id: Int, y: Float)
+  /// Arrow key on a focused handle: -1 moves the todo up, 1 down.
+  UserNudgedHandle(id: Int, delta: Int)
+  // The rest are raised by the client's own effects, never by the view.
+  /// Slots measured after a handle press; the drag can start.
+  DragMeasured(id: Int, y: Float, slots: List(Slot))
+  /// Slots measured after an arrow key; the move can animate.
+  NudgeMeasured(id: Int, delta: Int, slots: List(Slot))
+  PointerMoved(y: Float)
+  PointerReleased
 }
 
 /// The model both sides agree on when there is nothing server-side to show: the server renders `view(model_with_todos(todos))` from its store, serialises that model into the page, and the client hydrates from the JSON.
@@ -163,11 +200,33 @@ fn view_slot(model: Model, task: Todo, leaving: Bool) -> Element(Message) {
     }
   }
 
+  // The dragged todo follows the pointer 1:1; everything else rides its shift spring. The transform sits on the slot itself, since the slot clips its own contents.
+  let #(dragging, offset) = case model.motion.drag {
+    Some(drag) if drag.id == task.id -> #(True, drag.current_y -. drag.start_y)
+    _ -> #(
+      False,
+      dict.get(model.motion.shifts, task.id)
+        |> result.map(fn(s) { s.position })
+        |> result.unwrap(0.0),
+    )
+  }
+  let shift_style = case offset == 0.0 {
+    True -> []
+    False -> [
+      attribute.style(
+        "transform",
+        "translateY(" <> float.to_string(offset) <> "px)",
+      ),
+    ]
+  }
+
   html.li(
     [
       attribute.class("todo-slot"),
+      attribute.classes([#("todo-slot--dragging", dragging)]),
+      attribute.data("id", int.to_string(task.id)),
       attribute.aria_hidden(leaving),
-      ..motion_style
+      ..list.append(motion_style, shift_style)
     ],
     // The unpadded inner box is what the grid track squeezes; the card's own padding, border and margin couldn't shrink below their fixed size.
     [
@@ -176,6 +235,65 @@ fn view_slot(model: Model, task: Todo, leaving: Bool) -> Element(Message) {
       ]),
     ],
   )
+}
+
+/// The drag handle. Pointer drags reorder freely; ArrowUp/ArrowDown on the focused handle move one place, so reordering works from the keyboard too. Without JavaScript it does nothing.
+fn view_handle(busy: Bool, task: Todo) -> Element(Message) {
+  let on_press =
+    event.advanced("pointerdown", {
+      use button <- decode.field("button", decode.int)
+      use y <- decode.field("clientY", number_decoder())
+      case button, busy {
+        0, False ->
+          decode.success(event.handler(
+            UserPressedHandle(task.id, y),
+            prevent_default: True,
+            stop_propagation: False,
+          ))
+        _, _ -> decode.failure(event.handler(PointerReleased, False, False), "")
+      }
+    })
+
+  let on_key =
+    event.advanced("keydown", {
+      use key <- decode.field("key", decode.string)
+      case key, busy {
+        "ArrowUp", False ->
+          decode.success(event.handler(
+            UserNudgedHandle(task.id, -1),
+            prevent_default: True,
+            stop_propagation: False,
+          ))
+        "ArrowDown", False ->
+          decode.success(event.handler(
+            UserNudgedHandle(task.id, 1),
+            prevent_default: True,
+            stop_propagation: False,
+          ))
+        _, _ -> decode.failure(event.handler(PointerReleased, False, False), "")
+      }
+    })
+
+  html.button(
+    [
+      attribute.type_("button"),
+      attribute.class("todo__handle"),
+      attribute.aria_label("Reorder “" <> task.title <> "” (arrow keys)"),
+      on_press,
+      on_key,
+    ],
+    [
+      // Six-dot grip.
+      html.span([attribute.attribute("aria-hidden", "true")], [
+        html.text("⠿"),
+      ]),
+    ],
+  )
+}
+
+/// Pointer coordinates are integers in some browsers and fractional in others; on JavaScript both are just numbers, but the decoder must accept either.
+fn number_decoder() -> Decoder(Float) {
+  decode.one_of(decode.float, [decode.map(decode.int, int.to_float)])
 }
 
 fn view_todo(busy: Bool, task: Todo) -> Element(Message) {
@@ -189,6 +307,7 @@ fn view_todo(busy: Bool, task: Todo) -> Element(Message) {
   }
 
   html.div([attribute.class(item_class)], [
+    view_handle(busy, task),
     html.span([attribute.class("todo__title")], [
       html.text(task.title),
     ]),

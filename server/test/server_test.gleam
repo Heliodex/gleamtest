@@ -42,6 +42,20 @@ pub fn todo_store_crud_test() {
     Todo(id: 3, title: "Buy milk", done: False),
   ])
 
+  todo_store.move_todo(store, 3, 0)
+  |> should.equal([
+    Todo(id: 3, title: "Buy milk", done: False),
+    Todo(id: 1, title: "Write the Gleam Tasks app", done: True),
+    Todo(id: 2, title: "Ship it", done: True),
+  ])
+
+  todo_store.move_todo(store, 3, 2)
+  |> should.equal([
+    Todo(id: 1, title: "Write the Gleam Tasks app", done: True),
+    Todo(id: 2, title: "Ship it", done: True),
+    Todo(id: 3, title: "Buy milk", done: False),
+  ])
+
   todo_store.delete_todo(store, 1)
   |> should.equal([
     Todo(id: 2, title: "Ship it", done: True),

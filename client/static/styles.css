@@ -174,6 +174,31 @@ button:disabled {
   pointer-events: none;
 }
 
+/* The dragged slot rises above its neighbours; the clip margin grows so its shadow isn't cut off. */
+.todo-slot--dragging {
+  position: relative;
+  z-index: 1;
+  overflow-clip-margin: 2rem;
+}
+
+.todo-slot--dragging .todo {
+  border-color: var(--accent);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 50%);
+  --scale: 1.02;
+  transition: none;
+}
+
+/* While dragging, nothing else should react to the pointer passing over it, and text mustn't get selected. */
+.is-dragging,
+.is-dragging * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+
+.is-dragging .todo-slot:not(.todo-slot--dragging) {
+  pointer-events: none;
+}
+
 .todo {
   display: flex;
   align-items: center;
@@ -200,6 +225,26 @@ button:disabled {
     transition:
       color 200ms ease,
       text-decoration-color 200ms ease;
+  }
+
+  .todo__handle {
+    flex-shrink: 0;
+    margin-left: -0.4rem;
+    padding: 0.2rem 0.3rem;
+    border-color: transparent;
+    background: transparent;
+    color: var(--muted);
+    font-size: 1.1rem;
+    line-height: 1;
+    cursor: grab;
+    /* Stop touch devices scrolling the page instead of dragging. */
+    touch-action: none;
+  }
+
+  .todo__handle:hover:not(:disabled) {
+    border-color: transparent;
+    background: var(--surface);
+    color: var(--text);
   }
 
   .todo__actions {

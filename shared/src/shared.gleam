@@ -3,7 +3,9 @@
 //// This module must stay target-agnostic: it is compiled to JavaScript for the client and to Erlang for the server. Anything that only exists on one target (fetch, mist) lives in that side's package.
 
 import gleam/dynamic/decode.{type Decoder}
+import gleam/int
 import gleam/json.{type Json}
+import gleam/list
 
 /// A remote function: the Gleam analogue of `goweb`'s `RemoteFunc[ReqType, ResType]`.
 ///
@@ -105,6 +107,24 @@ pub type DeleteTodoRequest {
   DeleteTodoRequest(id: Int)
 }
 
+/// Move a todo so it ends up at `index` in the list (clamped to the list's bounds).
+pub type MoveTodoRequest {
+  MoveTodoRequest(id: Int, index: Int)
+}
+
+pub fn move_todo_request_codec() -> Codec(MoveTodoRequest) {
+  Codec(
+    to_json: fn(req: MoveTodoRequest) {
+      json.object([#("id", json.int(req.id)), #("index", json.int(req.index))])
+    },
+    decoder: {
+      use id <- decode.field("id", decode.int)
+      use index <- decode.field("index", decode.int)
+      decode.success(MoveTodoRequest(id:, index:))
+    },
+  )
+}
+
 pub fn todo_to_json(task: Todo) -> Json {
   json.object([
     #("id", json.int(task.id)),
@@ -164,6 +184,27 @@ pub fn toggle_todo_func() -> RemoteFunc(ToggleTodoRequest, TodoList) {
     ),
     response: todo_list_codec(),
   )
+}
+
+pub fn move_todo_func() -> RemoteFunc(MoveTodoRequest, TodoList) {
+  RemoteFunc(
+    name: "MoveTodo",
+    request: move_todo_request_codec(),
+    response: todo_list_codec(),
+  )
+}
+
+/// Move the item with `id` to position `index`, clamped. Pure and shared, so the client's optimistic reorder and the server's store agree exactly.
+pub fn move_todo(todos: List(Todo), id: Int, index: Int) -> List(Todo) {
+  case list.find(todos, fn(task) { task.id == id }) {
+    Error(_) -> todos
+    Ok(task) -> {
+      let rest = list.filter(todos, fn(other) { other.id != id })
+      let #(before, after) =
+        list.split(rest, int.clamp(index, min: 0, max: list.length(rest)))
+      list.flatten([before, [task], after])
+    }
+  }
 }
 
 pub fn delete_todo_func() -> RemoteFunc(DeleteTodoRequest, TodoList) {

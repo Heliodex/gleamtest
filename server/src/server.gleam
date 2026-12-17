@@ -156,6 +156,9 @@ pub fn main() {
     rpc_server.route(shared.toggle_todo_func(), fn(req) {
       TodoList(todos: todo_store.toggle_todo(store, req.id))
     }),
+    rpc_server.route(shared.move_todo_func(), fn(req) {
+      TodoList(todos: todo_store.move_todo(store, req.id, req.index))
+    }),
     rpc_server.route(shared.delete_todo_func(), fn(req) {
       TodoList(todos: todo_store.delete_todo(store, req.id))
     }),
