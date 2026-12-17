@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that no comment sentence is hard-wrapped over several lines. A following comment line is allowed after a full stop, a semicolon, or a colon, and after a blank comment line. Any other continuation is reported. Run from the repository root, or pass explicit files to check instead."""
+"""Check that no comment sentence is hard-wrapped over several lines. A following comment line is allowed after a full stop, a semicolon, or a colon, and after a blank comment line. Any other continuation is reported. Run with no arguments to check the app sources, or pass explicit files to check instead."""
 
 import re
 import sys
@@ -39,12 +39,14 @@ def main(argv):
     if len(argv) > 1:
         files = [Path(arg) for arg in argv[1:]]
     else:
+        # Default roots are relative to this script, so the checker runs from any working directory.
+        app_root = Path(__file__).resolve().parent.parent
         files = []
         for root in ("client", "shared", "server"):
-            base = Path(root)
+            base = app_root / root
             for folder in ("src", "test"):
                 files.extend(sorted((base / folder).glob("*.gleam")))
-        files.extend([Path("dev.sh"), Path("all.sh")])
+        files.extend([app_root / "dev.sh", app_root / "all.sh"])
 
     problems = []
     for path in files:

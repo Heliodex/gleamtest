@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the whole experiment with one command:
 #
-#   ./dev.sh
+#   ./apps/todo/dev.sh
 #
 # Builds the client, and starts the server (http://localhost:4000).
 # Watches client/src, shared/src, and server/src.

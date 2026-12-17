@@ -11,25 +11,28 @@ Gleam Tasks is a project-based task board built with Gleam, Lustre, Mist, and SQ
 ## Run
 
 ```bash
-./dev.sh
+./apps/todo/dev.sh
 ```
 
-The script builds the client, starts the server at http://localhost:4000, and then watches **client/src**, **shared/src**, and **server/src**. Client changes rebuild the browser code, and shared and server changes restart the server. The browser should be refreshed after a rebuild.
+The script builds the client, starts the server at http://localhost:4000, and then watches **apps/todo/client/src**, **apps/todo/shared/src**, and **apps/todo/server/src**. Client changes rebuild the browser code, and shared and server changes restart the server. The browser should be refreshed after a rebuild.
 
 ## Layout
 
-- **shared/** contains the model, the view, the wire codecs, the spring animation code, and the pure reorder and filtering logic. It is compiled for both targets, so it must not contain target-specific code.
-- **client/** contains the browser update loop and the stylesheet in **client/static/styles.css**.
-- **server/** contains the Mist server, the RPC dispatch, and the SQLite store in **server/src/todo_store.gleam**.
-- **server/data/todos.db** is the runtime database. It is created on first run and is not committed.
+The app lives in **apps/todo/**, with 1 directory per package, so further apps can be added as siblings under **apps/**.
+
+- **apps/todo/shared/** contains the model, the view, the wire codecs, the spring animation code, and the pure reorder and filtering logic. It is compiled for both targets, so it must not contain target-specific code.
+- **apps/todo/client/** contains the browser update loop and the stylesheet in **apps/todo/client/static/styles.css**.
+- **apps/todo/server/** contains the Mist server, the RPC dispatch, and the SQLite store in **apps/todo/server/src/todo_store.gleam**.
+- **apps/todo/server/data/todos.db** is the runtime database. It is created on first run and is not committed.
+- **apps/todo/scripts/** contains the development tooling, including the comment checker.
 
 ## Test
 
 ```bash
-cd shared && gleam test
+cd apps/todo/shared && gleam test
 cd ../server && gleam test
 cd ../client && gleam build
-python3 scripts/check_comments.py
+cd .. && python3 scripts/check_comments.py
 ```
 
 The shared tests cover the codecs, the model round trip, the rendered view, the filtering, and the reorder helpers. The server tests cover CRUD, restart persistence, the version 1 to version 2 migration, projects, editing, and per-project moves.
@@ -40,7 +43,7 @@ The shared tests cover the codecs, the model round trip, the rendered view, the 
 - The version 1 to version 2 migration rebuilds the todos table, because SQLite refuses a REFERENCES column with a non-null default while foreign keys are on.
 - Lookup conditions in guards are written as nested case expressions, because Gleam guards cannot call functions.
 - A record type and constructor that are both used are imported in both forms, for example `type Todo` alongside `Todo`.
-- The `gleam_time` dependency in **shared/gleam.toml** is pinned below 1.12, because version 1.12 requires Gleam stdlib 1.3 while client and server lock stdlib 1.0.3. The client lock entry for `gleam_time` was added by hand, because a full `gleam update` also updates unrelated dependencies.
+- The `gleam_time` dependency in **apps/todo/shared/gleam.toml** is pinned below 1.12, because version 1.12 requires Gleam stdlib 1.3 while client and server lock stdlib 1.0.3. The client lock entry for `gleam_time` was added by hand, because a full `gleam update` also updates unrelated dependencies.
 
 ## Notes
 

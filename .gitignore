@@ -1,7 +1,7 @@
 *.beam
 *.ez
-/client/build
-/server/build
-/shared/build
+/apps/todo/client/build
+/apps/todo/server/build
+/apps/todo/shared/build
 erl_crash.dump
-/server/data/
+/apps/todo/server/data/

@@ -12,7 +12,7 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 ## 2. Plinth focus cannot suppress scrolling
 
 - **Status:** worked around in this repository; upstream binding still open
-- **Evidence:** The keyboard reorder path restores focus to a moved handle through `element.focus`. The previous hand-written implementation passed `preventScroll: true`, yet the Plinth binding accepts no options. The client in **client/src/client.gleam** now records the window scroll position before focusing, and restores it afterwards if focusing moved it. The workaround was verified in a browser with a 500px-high viewport: the scroll position was unchanged through 2 keyboard nudges, and focus stayed on the moved handle.
+- **Evidence:** The keyboard reorder path restores focus to a moved handle through `element.focus`. The previous hand-written implementation passed `preventScroll: true`, yet the Plinth binding accepts no options. The client in **apps/todo/client/src/client.gleam** now records the window scroll position before focusing, and restores it afterwards if focusing moved it. The workaround was verified in a browser with a 500px-high viewport: the scroll position was unchanged through 2 keyboard nudges, and focus stayed on the moved handle.
 - **Impact:** A focus restoration may scroll the page unexpectedly on a short viewport.
 - **Suggested fix:** The Plinth `focus` binding should accept an options value, or a `focus_preventing_scroll` variant should be provided.
 
@@ -33,7 +33,7 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 ## 5. The sqlight boolean decoder is not discoverable from its name
 
 - **Status:** superseded by the driver swap in entry 9
-- **Evidence:** Passing `sqlight.decode_bool` as a decoder was rejected, because the value is a function that returns a decoder and must be called. The store no longer uses sqlight, and the glite bool decoder accepts the 0 and 1 integers SQLite uses for booleans, with a comment at the use site in **server/src/todo_store.gleam**.
+- **Evidence:** Passing `sqlight.decode_bool` as a decoder was rejected, because the value is a function that returns a decoder and must be called. The store no longer uses sqlight, and the glite bool decoder accepts the 0 and 1 integers SQLite uses for booleans, with a comment at the use site in **apps/todo/server/src/todo_store.gleam**.
 - **Impact:** An avoidable compile error was produced during the first SQLite implementation.
 - **Suggested fix:** The documentation example should show the called form, or the decoder should be provided as a value.
 
@@ -47,111 +47,111 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 ## 7. The Gleam formatter does not unwrap comments
 
 - **Status:** fixed in this repository by a lint check; upstream formatter behaviour still open
-- **Evidence:** Hard-wrapped comment paragraphs were preserved verbatim by `gleam format`, and 13 paragraphs had to be unwrapped manually. **scripts/check_comments.py** now rejects hard-wrapped comment sentences, is wired into **all.sh**, passes on the repository, and was verified to reject a deliberately wrapped sample.
+- **Evidence:** Hard-wrapped comment paragraphs were preserved verbatim by `gleam format`, and 13 paragraphs had to be unwrapped manually. **apps/todo/scripts/check_comments.py** now rejects hard-wrapped comment sentences, is wired into **apps/todo/all.sh**, passes on the repository, and was verified to reject a deliberately wrapped sample.
 - **Impact:** Comment wrapping has to be policed by hand, and formatted code with unwrapped comments is produced.
 - **Suggested fix:** The formatter should offer an unwrap mode for prose comments, or the style rule should be enforced by a lint check.
 
 ## 8. The development script does not watch server sources
 
 - **Status:** fixed in this repository
-- **Evidence:** **dev.sh** now snapshots **server/src** alongside the client and shared trees, and a change restarts the server automatically. The fix was verified by touching a server source file, observing the restart in the script output, and receiving a 200 response afterwards.
+- **Evidence:** **apps/todo/dev.sh** now snapshots **apps/todo/server/src** alongside the client and shared trees, and a change restarts the server automatically. The fix was verified by touching a server source file, observing the restart in the script output, and receiving a 200 response afterwards.
 - **Impact:** Server changes were followed by manual process restarts during every iteration of the work described in this log.
 - **Suggested fix:** The script should watch the server sources as well, and the server process should be restarted automatically.
 
 ## 9. Store failures panic rather than returning errors
 
 - **Status:** fixed in this repository
-- **Evidence:** SQL failures in **server/src/todo_store.gleam** were handled by assertions, so a failed statement crashed the store process. Every store operation now returns `Result(Board, String)`, the RPC layer answers status 500 with the error as a JSON string, and the no-JavaScript form handler answers status 500 with the same message. The driver was also swapped from sqlight to glite, because a locked database crashed the sqlight/esqlite query path (an unhandled `$busy` step result) before any error could be returned, whereas glite returns a typed `Busy` error. The actor reply timeout was raised to 15 seconds, above the glite 10 second call timeout, after a locked-database test showed the 5 second await expiring first. The fix was verified against a running server with the database locked exclusively by another connection: the RPC and form write paths both returned 500 with `database error: database busy: database is locked`, the server stayed up, and a write succeeded after the lock was released.
+- **Evidence:** SQL failures in **apps/todo/server/src/todo_store.gleam** were handled by assertions, so a failed statement crashed the store process. Every store operation now returns `Result(Board, String)`, the RPC layer answers status 500 with the error as a JSON string, and the no-JavaScript form handler answers status 500 with the same message. The driver was also swapped from sqlight to glite, because a locked database crashed the sqlight/esqlite query path (an unhandled `$busy` step result) before any error could be returned, whereas glite returns a typed `Busy` error. The actor reply timeout was raised to 15 seconds, above the glite 10 second call timeout, after a locked-database test showed the 5 second await expiring first. The fix was verified against a running server with the database locked exclusively by another connection: the RPC and form write paths both returned 500 with `database error: database busy: database is locked`, the server stayed up, and a write succeeded after the lock was released.
 - **Impact:** A runtime database error would terminate the actor, and waiting callers would time out without a useful message, rather than receiving an error response.
 - **Suggested fix:** The store protocol and the remote function callbacks should carry `Result` values end to end, and the server should answer with status 500 on failure.
 
 ## 10. Static file serving allows path traversal
 
 - **Status:** fixed in this repository
-- **Evidence:** The `.mjs` serving branch in **server/src/server.gleam** now rejects any requested path with a parent-directory segment. The fix was verified against a running server: a normal module request returned 200, and a traversal request for an existing file outside the client build directory returned 404.
+- **Evidence:** The `.mjs` serving branch in **apps/todo/server/src/server.gleam** now rejects any requested path with a parent-directory segment. The fix was verified against a running server: a normal module request returned 200, and a traversal request for an existing file outside the client build directory returned 404.
 - **Impact:** Files outside the intended directory may be readable by anyone who can reach the server.
 - **Suggested fix:** The requested path should be normalised and checked against the build directory before any file is read.
 
 ## 11. Hydration failure is silent
 
 - **Status:** fixed in this repository
-- **Evidence:** The client in **client/src/client.gleam** now logs the decode error before falling back to an empty model, and the model payload in **shared/src/page.gleam** carries a version number that the decoder rejects when unknown. A shared test covers the unknown-version rejection.
+- **Evidence:** The client in **apps/todo/client/src/client.gleam** now logs the decode error before falling back to an empty model, and the model payload in **apps/todo/shared/src/page.gleam** carries a version number that the decoder rejects when unknown. A shared test covers the unknown-version rejection.
 - **Impact:** Schema drift between the server and client would present as an empty application, and the cause would be invisible during development.
 - **Suggested fix:** The fallback should log the decode error, and the model payload should carry a version number.
 
 ## 12. Animation is driven by the wall clock
 
 - **Status:** partly fixed in this repository; background-tab throttling remains browser behaviour
-- **Evidence:** The spring loop is advanced by `requestAnimationFrame` timestamps in **client/src/client.gleam**, and a background tab received no frames during automated testing, so measured geometry was distorted mid-animation. During the revamp, deleted project tasks likewise remained in the DOM until a reload completed the exit animation, and intermediate snapshots showed stale lists after rapid select changes. The `tick` function is now public and is exercised with synthetic timestamps in **client/test/client_test.gleam**, so the animation can be stepped deterministically in tests even though a background tab still receives no frames.
+- **Evidence:** The spring loop is advanced by `requestAnimationFrame` timestamps in **apps/todo/client/src/client.gleam**, and a background tab received no frames during automated testing, so measured geometry was distorted mid-animation. During the revamp, deleted project tasks likewise remained in the DOM until a reload completed the exit animation, and intermediate snapshots showed stale lists after rapid select changes. The `tick` function is now public and is exercised with synthetic timestamps in **apps/todo/client/test/client_test.gleam**, so the animation can be stepped deterministically in tests even though a background tab still receives no frames.
 - **Impact:** Drag behaviour in a background tab cannot be reproduced reliably, and the animation code can only be unit tested through the pure `step` function.
 - **Suggested fix:** The frame source should be injectable, so tests can step the animation deterministically.
 
 ## 13. Reduced-motion support requires `!important`
 
 - **Status:** fixed in this repository
-- **Evidence:** The media query in **client/static/styles.css** must override inline styles that are set on every animation frame, and the existing comment records that only `!important` can do so. Spring values are now published as CSS variables, and the stylesheet consumes them, so the reduced-motion block overrides the consuming properties directly. The fix was verified in a browser with reduced motion emulated: transform and transition computed values were `none` and `0s` on a newly added task, with no `!important` remaining in the stylesheet.
+- **Evidence:** The media query in **apps/todo/client/static/styles.css** must override inline styles that are set on every animation frame, and the existing comment records that only `!important` can do so. Spring values are now published as CSS variables, and the stylesheet consumes them, so the reduced-motion block overrides the consuming properties directly. The fix was verified in a browser with reduced motion emulated: transform and transition computed values were `none` and `0s` on a newly added task, with no `!important` remaining in the stylesheet.
 - **Impact:** The stylesheet conflicts with the rule that `!important` should be avoided, and honours reduced motion by fighting the animation loop rather than stopping it.
 - **Suggested fix:** The client should check the reduced-motion preference and stop the frame loop, or the styles should be driven through CSS variables that the media query can override.
 
 ## 14. Form handling is duplicated across both request paths
 
 - **Status:** fixed in this repository
-- **Evidence:** Field names and conversions were restated in **shared/src/page.gleam**, **server/src/server.gleam**, and **client/src/client.gleam**. The `add_todo_request_from_fields`, `edit_todo_request_from_fields`, `add_project_request_from_fields`, and `delete_project_request_from_fields` helpers in **shared/src/page.gleam** now name each field once, and both paths build requests through them. A shared test covers the conversion.
+- **Evidence:** Field names and conversions were restated in **apps/todo/shared/src/page.gleam**, **apps/todo/server/src/server.gleam**, and **apps/todo/client/src/client.gleam**. The `add_todo_request_from_fields`, `edit_todo_request_from_fields`, `add_project_request_from_fields`, and `delete_project_request_from_fields` helpers in **apps/todo/shared/src/page.gleam** now name each field once, and both paths build requests through them. A shared test covers the conversion.
 - **Impact:** A new field must be remembered in 3 places, and the JavaScript and no-JavaScript paths can drift apart without a compile error in the form definitions.
 - **Suggested fix:** Field parsing helpers should be expanded so that each field is named once, or form definitions should be generated from the request types.
 
 ## 15. The stylesheet relies on margins for spacing
 
 - **Status:** fixed in this repository
-- **Evidence:** Margin declarations were counted in 11 places in **client/static/styles.css** after the revamp, including the slot spacing that the drag measurement depends on. The revamp removed the `!important` cursor rule during dragging, which was replaced by a more specific selector. Slot spacing now lives in padding on the slot inner box, and the remaining margin declarations are the browser default resets for `body`, `h1`, and the list, plus 2 negative margins that pull the reorder controls into the card padding. The fix was verified in a browser: the measured gap below each card was unchanged at 10px, and keyboard reordering still worked.
+- **Evidence:** Margin declarations were counted in 11 places in **apps/todo/client/static/styles.css** after the revamp, including the slot spacing that the drag measurement depends on. The revamp removed the `!important` cursor rule during dragging, which was replaced by a more specific selector. Slot spacing now lives in padding on the slot inner box, and the remaining margin declarations are the browser default resets for `body`, `h1`, and the list, plus 2 negative margins that pull the reorder controls into the card padding. The fix was verified in a browser: the measured gap below each card was unchanged at 10px, and keyboard reordering still worked.
 - **Impact:** The stylesheet conflicts with the preference for padding and gaps, and spacing changes require care around the slot height calculation.
 - **Suggested fix:** Spacing should be moved to padding on the slot inner box, or to the list gap, with the measurement code adjusted accordingly.
 
 ## 16. Lustre option and textarea contents are plain strings
 
 - **Status:** worked around in this repository for options; upstream consistency still open
-- **Evidence:** `html.option` and `html.textarea` take a plain string as content, unlike `html.button` and `html.span`, which take element lists. Several type errors were produced while the add and edit forms were written. Options in **shared/src/page.gleam** are now built through the `labelled_option` helper, so the string form appears in 1 place.
+- **Evidence:** `html.option` and `html.textarea` take a plain string as content, unlike `html.button` and `html.span`, which take element lists. Several type errors were produced while the add and edit forms were written. Options in **apps/todo/shared/src/page.gleam** are now built through the `labelled_option` helper, so the string form appears in 1 place.
 - **Impact:** Form code is written differently from the rest of the view, and the compiler errors do not state the expected content type clearly.
 - **Suggested fix:** The content types should be aligned, or the documentation should state the string form prominently for these 2 elements.
 
 ## 17. SQLite refuses a REFERENCES column with a non-null default while foreign keys are on
 
 - **Status:** worked around and documented in this repository
-- **Evidence:** The version 1 to version 2 migration in **server/src/todo_store.gleam** first attempted `ALTER TABLE ... ADD COLUMN ... REFERENCES ... DEFAULT 1`, and the bundled SQLite rejected the statement. The migration was rewritten to rebuild the table and copy the rows instead.
+- **Evidence:** The version 1 to version 2 migration in **apps/todo/server/src/todo_store.gleam** first attempted `ALTER TABLE ... ADD COLUMN ... REFERENCES ... DEFAULT 1`, and the bundled SQLite rejected the statement. The migration was rewritten to rebuild the table and copy the rows instead.
 - **Impact:** The obvious migration path is unavailable, and the rebuild path must be discovered by trial.
 - **Suggested fix:** The sqlight documentation should include a migration example that uses the table rebuild pattern, with the foreign key pragma state made explicit.
 
 ## 18. Shared date validation has no ecosystem shortcut in current use
 
 - **Status:** fixed in this repository
-- **Evidence:** Due-date validation lives in **shared/src/shared.gleam**, and the `gleam_time` package was added only to the server. A hand-written leap-year check was therefore required, and the first version used quotient parity in place of divisibility, so 2028-02-29 was wrongly rejected until tests caught the error. The shared package now depends on `gleam_time` (pinned below 1.12, for the reason in entry 21), and validation uses `calendar.is_valid_date`.
+- **Evidence:** Due-date validation lives in **apps/todo/shared/src/shared.gleam**, and the `gleam_time` package was added only to the server. A hand-written leap-year check was therefore required, and the first version used quotient parity in place of divisibility, so 2028-02-29 was wrongly rejected until tests caught the error. The shared package now depends on `gleam_time` (pinned below 1.12, for the reason in entry 21), and validation uses `calendar.is_valid_date`.
 - **Impact:** Calendar logic may be reimplemented incorrectly wherever a shared date is validated.
 - **Suggested fix:** The shared packages should depend on the ecosystem date package, or the standard library should provide date validation.
 
 ## 21. Updating one transitive dependency updates every dependency
 
 - **Status:** worked around in this repository; upstream resolver behaviour still open
-- **Evidence:** Adding `gleam_time` to **shared/gleam.toml** required a lock entry in **client/manifest.toml**, yet `gleam update gleam_time` refused because the package was not a direct dependency, and `gleam update` updated every client dependency to its newest permitted version. Version 1.12 of `gleam_time` also requires Gleam stdlib 1.3, unlike the locked 1.0.3, so the shared constraint was pinned below 1.12 and the lock entry was added by hand.
+- **Evidence:** Adding `gleam_time` to **apps/todo/shared/gleam.toml** required a lock entry in **apps/todo/client/manifest.toml**, yet `gleam update gleam_time` refused because the package was not a direct dependency, and `gleam update` updated every client dependency to its newest permitted version. Version 1.12 of `gleam_time` also requires Gleam stdlib 1.3, unlike the locked 1.0.3, so the shared constraint was pinned below 1.12 and the lock entry was added by hand.
 - **Impact:** A small dependency addition causes unrelated version churn, or manual lockfile editing, in every package that depends on the changed package by path.
 - **Suggested fix:** `gleam update <package>` should also update transitive dependencies of path dependencies, and a targeted update mode should leave unrelated locked versions unchanged.
 
 ## 22. Stopping the development script can orphan the server process
 
 - **Status:** fixed in this repository
-- **Evidence:** **dev.sh** exited on SIGTERM several times during this work while its `gleam run` child and the Erlang BEAM process survived and kept port 4000 occupied, so the next server failed with `Eaddrinuse`. The root cause was that `setsid` forks when launched as a background job leader, so `$!` was a short-lived parent pid and the group kill targeted a group that no longer existed. The session leader now records its own pid in a temporary file, and `stop_server` signals that process group. The fix was verified by a watched restart with no `Eaddrinuse`, followed by a SIGTERM to the script that left the port free with no orphaned processes.
+- **Evidence:** **apps/todo/dev.sh** exited on SIGTERM several times during this work while its `gleam run` child and the Erlang BEAM process survived and kept port 4000 occupied, so the next server failed with `Eaddrinuse`. The root cause was that `setsid` forks when launched as a background job leader, so `$!` was a short-lived parent pid and the group kill targeted a group that no longer existed. The session leader now records its own pid in a temporary file, and `stop_server` signals that process group. The fix was verified by a watched restart with no `Eaddrinuse`, followed by a SIGTERM to the script that left the port free with no orphaned processes.
 - **Impact:** A stale server can silently serve old code to the next development session.
 - **Suggested fix:** The script should stop the server by process group and verify that the port is free, or the server should be launched directly without the `gleam run` wrapper, through the compiled Erlang entry point.
 
 ## 19. Guards cannot call functions
 
 - **Status:** worked around in this repository; upstream language behaviour unchanged
-- **Evidence:** A default-project helper in **shared/src/page.gleam** required a membership test, and the guard form was rejected because guards cannot call functions. The helper had to be restructured with a nested case expression.
+- **Evidence:** A default-project helper in **apps/todo/shared/src/page.gleam** required a membership test, and the guard form was rejected because guards cannot call functions. The helper had to be restructured with a nested case expression.
 - **Impact:** Common lookup conditions in guards require extra nesting, which makes small helpers harder to read.
 - **Suggested fix:** The language documentation should show the nested-case pattern for lookup guards, or pure function calls should be permitted in guards.
 
 ## 20. Type and constructor imports with the same name are awkward
 
 - **Status:** documented in this repository; upstream ergonomics still open
-- **Evidence:** Test helpers in **shared/test/shared_test.gleam** and **server/test/server_test.gleam** needed both the `Todo` type and the `Todo` constructor, and the alias form was needed for the type in 1 case, while listing both forms was needed in the other.
+- **Evidence:** Test helpers in **apps/todo/shared/test/shared_test.gleam** and **apps/todo/server/test/server_test.gleam** needed both the `Todo` type and the `Todo` constructor, and the alias form was needed for the type in 1 case, while listing both forms was needed in the other.
 - **Impact:** Import lists are longer and less obvious, and the compiler error does not suggest the remedy.
 - **Suggested fix:** The Gleam tour should document the dual import explicitly, with an example for the common record type and constructor pairing.
