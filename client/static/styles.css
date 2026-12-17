@@ -227,6 +227,34 @@ button:disabled {
       text-decoration-color 200ms ease;
   }
 
+  .todo__move {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    gap: 0.15rem;
+    margin-left: -0.4rem;
+  }
+
+  .todo__move button {
+    padding: 0.1rem 0.45rem;
+    border-color: transparent;
+    border-radius: 0.4rem;
+    background: transparent;
+    color: var(--muted);
+    font-size: 0.75rem;
+    line-height: 1.2;
+  }
+
+  .todo__move button:hover:not(:disabled) {
+    border-color: transparent;
+    background: var(--surface);
+    color: var(--text);
+  }
+
+  .todo__move button:disabled {
+    opacity: 0.25;
+  }
+
   .todo__handle {
     flex-shrink: 0;
     margin-left: -0.4rem;
@@ -263,6 +291,12 @@ button:disabled {
     background: var(--danger-soft);
     color: var(--danger);
   }
+}
+
+/* Exactly one reorder control shows: the drag handle with JavaScript, the up/down form without. */
+:root:not(.js) .todo__handle,
+:root.js .todo__move {
+  display: none;
 }
 
 .todo--done .todo__title {

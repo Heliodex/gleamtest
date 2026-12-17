@@ -82,6 +82,24 @@ pub fn page_view_renders_todos_and_forms_test() {
   string.contains(html, "action=\"/todos/delete\"") |> should.be_true()
 }
 
+pub fn page_view_renders_move_buttons_test() {
+  let model =
+    page.model_with_todos([
+      Todo(id: 1, title: "First", done: False),
+      Todo(id: 2, title: "Second", done: False),
+    ])
+  let html = element.to_string(page.view(model))
+
+  string.contains(html, "action=\"/todos/move\"") |> should.be_true()
+  // The first todo can't go up and the last can't go down.
+  string.contains(html, "aria-label=\"Move up “First”\" disabled")
+  |> should.be_true()
+  string.contains(html, "aria-label=\"Move down “Second”\" disabled")
+  |> should.be_true()
+  string.contains(html, "aria-label=\"Move down “First”\" disabled")
+  |> should.be_false()
+}
+
 pub fn page_view_renders_empty_state_test() {
   let html = element.to_string(page.view(page.initial_model()))
 

@@ -50,6 +50,8 @@ fn page_shell(model: page.Model) -> String {
           attribute.rel("stylesheet"),
           attribute.href("/styles.css"),
         ]),
+        // Runs before first paint, so JavaScript browsers never flash the no-JS up/down buttons; CSS keys off this class to show the drag handle instead.
+        html.script([], "document.documentElement.classList.add(\"js\")"),
         html.script(
           [attribute.type_("application/json"), attribute.id("model")],
           json.to_string(page.model_to_json(model)),
@@ -117,6 +119,15 @@ fn handle_request(store: Store, routes, req: Request(Connection)) {
     "/todos/delete" ->
       handle_todo_form(req, fn(fields) {
         todo_store.delete_todo(store, page.field_int(fields, "id", -1))
+      })
+
+    "/todos/move" ->
+      handle_todo_form(req, fn(fields) {
+        todo_store.move_todo(
+          store,
+          page.field_int(fields, "id", -1),
+          page.field_int(fields, "index", 0),
+        )
       })
 
     "/styles.css" ->

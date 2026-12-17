@@ -231,7 +231,7 @@ fn view_slot(model: Model, task: Todo, leaving: Bool) -> Element(Message) {
     // The unpadded inner box is what the grid track squeezes; the card's own padding, border and margin couldn't shrink below their fixed size.
     [
       html.div([attribute.class("todo-slot__inner")], [
-        view_todo(model.busy || leaving, task),
+        view_todo(model.busy || leaving, task, position(model.todos, task.id)),
       ]),
     ],
   )
@@ -296,7 +296,63 @@ fn number_decoder() -> Decoder(Float) {
   decode.one_of(decode.float, [decode.map(decode.int, int.to_float)])
 }
 
-fn view_todo(busy: Bool, task: Todo) -> Element(Message) {
+/// A todo's index among the live todos and how many there are; a leaving todo gets `None`.
+fn position(todos: List(Todo), id: Int) -> Option(#(Int, Int)) {
+  todos
+  |> list.index_map(fn(task, index) { #(task.id, index) })
+  |> list.key_find(id)
+  |> result.map(fn(index) { #(index, list.length(todos)) })
+  |> option.from_result
+}
+
+/// Up/down buttons: the reordering path for browsers without JavaScript. Each is a submit button whose own name/value supplies the target index, so one form serves both directions. The page's inline `js` class hides them (and shows the drag handle instead) before first paint whenever JavaScript runs.
+fn view_move_buttons(
+  busy: Bool,
+  task: Todo,
+  position: Option(#(Int, Int)),
+) -> Element(Message) {
+  let #(index, count) = option.unwrap(position, #(0, 0))
+  let button = fn(label, symbol, target, enabled) {
+    html.button(
+      [
+        attribute.type_("submit"),
+        attribute.name("index"),
+        attribute.value(int.to_string(target)),
+        attribute.aria_label(label <> " “" <> task.title <> "”"),
+        attribute.disabled(busy || !enabled),
+      ],
+      [html.text(symbol)],
+    )
+  }
+
+  html.form(
+    [
+      attribute.class("todo__move"),
+      attribute.method("post"),
+      attribute.action("/todos/move"),
+    ],
+    [
+      html.input([
+        attribute.type_("hidden"),
+        attribute.name("id"),
+        attribute.value(int.to_string(task.id)),
+      ]),
+      button("Move up", "▲", index - 1, option.is_some(position) && index > 0),
+      button(
+        "Move down",
+        "▼",
+        index + 1,
+        option.is_some(position) && index < count - 1,
+      ),
+    ],
+  )
+}
+
+fn view_todo(
+  busy: Bool,
+  task: Todo,
+  position: Option(#(Int, Int)),
+) -> Element(Message) {
   let item_class = case task.done {
     True -> "todo todo--done"
     False -> "todo"
@@ -308,6 +364,7 @@ fn view_todo(busy: Bool, task: Todo) -> Element(Message) {
 
   html.div([attribute.class(item_class)], [
     view_handle(busy, task),
+    view_move_buttons(busy, task, position),
     html.span([attribute.class("todo__title")], [
       html.text(task.title),
     ]),
