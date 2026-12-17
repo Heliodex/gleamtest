@@ -123,10 +123,17 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 
 ## 18. Shared date validation has no ecosystem shortcut in current use
 
-- **Status:** open
-- **Evidence:** Due-date validation lives in **shared/src/shared.gleam**, and the `gleam_time` package was added only to the server. A hand-written leap-year check was therefore required, and the first version used quotient parity in place of divisibility, so 2028-02-29 was wrongly rejected until tests caught the error.
+- **Status:** fixed in this repository
+- **Evidence:** Due-date validation lives in **shared/src/shared.gleam**, and the `gleam_time` package was added only to the server. A hand-written leap-year check was therefore required, and the first version used quotient parity in place of divisibility, so 2028-02-29 was wrongly rejected until tests caught the error. The shared package now depends on `gleam_time` (pinned below 1.12, for the reason in entry 21), and validation uses `calendar.is_valid_date`.
 - **Impact:** Calendar logic may be reimplemented incorrectly wherever a shared date is validated.
 - **Suggested fix:** The shared packages should depend on the ecosystem date package, or the standard library should provide date validation.
+
+## 21. Updating one transitive dependency updates every dependency
+
+- **Status:** open
+- **Evidence:** Adding `gleam_time` to **shared/gleam.toml** required a lock entry in **client/manifest.toml**, yet `gleam update gleam_time` refused because the package was not a direct dependency, and `gleam update` updated every client dependency to its newest permitted version. Version 1.12 of `gleam_time` also requires Gleam stdlib 1.3, unlike the locked 1.0.3, so the shared constraint was pinned below 1.12 and the lock entry was added by hand.
+- **Impact:** A small dependency addition causes unrelated version churn, or manual lockfile editing, in every package that depends on the changed package by path.
+- **Suggested fix:** `gleam update <package>` should also update transitive dependencies of path dependencies, and a targeted update mode should leave unrelated locked versions unchanged.
 
 ## 19. Guards cannot call functions
 

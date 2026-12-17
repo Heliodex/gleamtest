@@ -9,6 +9,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+import gleam/time/calendar
 
 /// A remote function: the Gleam analogue of `goweb`'s `RemoteFunc[ReqType, ResType]`.
 ///
@@ -145,44 +146,27 @@ pub fn priority_from_int(value: Int) -> Priority {
   }
 }
 
-/// Validate a due date in `YYYY-MM-DD` form, including the leap-year rule for February. The string form is used so that the value can be compared lexicographically and can cross the wire unchanged.
+/// Validate a due date in `YYYY-MM-DD` form with the calendar rules from `gleam_time`, including the leap-year rule for February. The string form is used so that the value can be compared lexicographically and can cross the wire unchanged.
 pub fn valid_due_date(value: String) -> Bool {
   case string.split(value, "-") {
     [year_text, month_text, day_text] ->
       case int.parse(year_text), int.parse(month_text), int.parse(day_text) {
         Ok(year), Ok(month), Ok(day) ->
-          year >= 1
-          && month >= 1
-          && month <= 12
-          && day >= 1
-          && day <= days_in_month(year, month)
-          && string.length(year_text) == 4
+          string.length(year_text) == 4
           && string.length(month_text) == 2
           && string.length(day_text) == 2
+          && case calendar.month_from_int(month) {
+            Ok(month_value) ->
+              calendar.is_valid_date(calendar.Date(
+                year:,
+                month: month_value,
+                day:,
+              ))
+            Error(_) -> False
+          }
         _, _, _ -> False
       }
     _ -> False
-  }
-}
-
-fn divisible_by(value: Int, divisor: Int) -> Bool {
-  result.unwrap(int.remainder(value, divisor), 1) == 0
-}
-
-fn is_leap_year(year: Int) -> Bool {
-  divisible_by(year, 4)
-  && { !divisible_by(year, 100) || divisible_by(year, 400) }
-}
-
-fn days_in_month(year: Int, month: Int) -> Int {
-  case month {
-    2 ->
-      case is_leap_year(year) {
-        True -> 29
-        False -> 28
-      }
-    4 | 6 | 9 | 11 -> 30
-    _ -> 31
   }
 }
 
