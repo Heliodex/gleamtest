@@ -18,8 +18,8 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 
 ## 3. No date facility is present in the current dependencies
 
-- **Status:** open
-- **Evidence:** Planning due-date badges for the revamped application showed that neither Gleam stdlib 1.x nor the `gleam_erlang` package in current use exposes a calendar date for either target.
+- **Status:** worked around with the `gleam_time` package
+- **Evidence:** Planning due-date badges for the revamped application showed that neither Gleam stdlib 1.x nor the `gleam_erlang` package in current use exposes a calendar date for either target. The `gleam_time` package was added to the server instead, and builds successfully on Erlang.
 - **Impact:** An overdue badge cannot be computed without an additional package, or hand-written foreign function code, on at least 1 target.
 - **Suggested fix:** A date facility should be included in the standard library, or the ecosystem date package should be documented as the standard companion.
 
