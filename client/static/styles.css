@@ -145,12 +145,33 @@ button:disabled {
 }
 
 .todo-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* A slot's height, opacity and transform vars are driven by a spring in the client (see shared/src/spring.gleam); at rest it has no inline styles and these defaults apply. Spacing lives in the todo's margin, inside the slot, so it collapses along with the height. */
+.todo-slot {
+  display: grid;
+  grid-template-rows: 1fr;
+  overflow: clip;
+  overflow-clip-margin: 0.5rem;
+}
+
+/* flow-root keeps the card's margin inside this box instead of collapsing through it, so the gap shrinks with the height too. */
+.todo-slot__inner {
+  display: flow-root;
+  min-height: 0;
+}
+
+.todo-slot .todo {
+  margin-bottom: 0.6rem;
+  transform: translateY(var(--lift, 0)) scale(var(--scale, 1));
+  transform-origin: top center;
+}
+
+.todo-slot[aria-hidden="true"] {
+  pointer-events: none;
 }
 
 .todo {
@@ -175,6 +196,10 @@ button:disabled {
     flex: 1;
     min-width: 0;
     overflow-wrap: anywhere;
+    text-decoration: line-through transparent;
+    transition:
+      color 200ms ease,
+      text-decoration-color 200ms ease;
   }
 
   .todo__actions {
@@ -197,7 +222,37 @@ button:disabled {
 
 .todo--done .todo__title {
   color: var(--muted);
-  text-decoration: line-through;
+  text-decoration-color: currentColor;
+}
+
+.error {
+  animation: error-in 220ms ease-out;
+}
+
+@keyframes error-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+/* Inline spring styles are set per frame, so only !important can opt them out: keep the fade, skip the movement and the height collapse. */
+@media (prefers-reduced-motion: reduce) {
+  .todo-slot {
+    grid-template-rows: 1fr !important;
+  }
+
+  .todo-slot .todo {
+    transform: none !important;
+  }
+
+  .error {
+    animation: none;
+  }
+
+  * {
+    transition-duration: 0ms !important;
+  }
 }
 
 .empty {

@@ -1,4 +1,6 @@
+import gleam/float
 import gleam/json
+import gleam/list
 import gleam/option.{Some}
 import gleam/string
 import gleeunit
@@ -6,6 +8,7 @@ import gleeunit/should
 import lustre/element
 import page
 import shared.{Todo, TodoList}
+import spring
 
 pub fn main() -> Nil {
   gleeunit.main()
@@ -53,6 +56,7 @@ pub fn page_model_round_trip_test() {
       draft: "partial",
       busy: True,
       error: Some("oops"),
+      motion: page.no_motion(),
     )
 
   model
@@ -82,6 +86,26 @@ pub fn page_view_renders_empty_state_test() {
   let html = element.to_string(page.view(page.initial_model()))
 
   string.contains(html, "No tasks yet") |> should.be_true()
+}
+
+pub fn spring_settles_on_target_test() {
+  let settled =
+    list.repeat(Nil, 120)
+    |> list.fold(spring.new(0.0, 1.0), fn(s, _) { spring.step(s, 1.0 /. 60.0) })
+
+  spring.at_rest(settled) |> should.be_true()
+}
+
+pub fn spring_overshoots_slightly_test() {
+  // Underdamped on purpose: the peak should pass the target, but not by much.
+  let peak =
+    list.repeat(Nil, 60)
+    |> list.fold(#(spring.new(0.0, 1.0), 0.0), fn(acc, _) {
+      let s = spring.step(acc.0, 1.0 /. 60.0)
+      #(s, float.max(acc.1, s.position))
+    })
+
+  { peak.1 >. 1.0 && peak.1 <. 1.1 } |> should.be_true()
 }
 
 pub fn field_helpers_test() {

@@ -1,6 +1,8 @@
 //// The universal half of the page: model, messages and view. This module is rendered by the server (Erlang) into the initial HTML and hydrated by the client (JavaScript), so it must stay free of target-specific code — the update loop's effects live in the client.
 
+import gleam/dict.{type Dict}
 import gleam/dynamic/decode.{type Decoder}
+import gleam/float
 import gleam/int
 import gleam/json.{type Json}
 import gleam/list
@@ -9,11 +11,35 @@ import gleam/result
 import lustre/attribute
 import lustre/element.{type Element, none}
 import lustre/element/html
+import lustre/element/keyed
 import lustre/event
 import shared.{type RpcError, type Todo, type TodoList}
+import spring.{type Spring}
 
 pub type Model {
-  Model(todos: List(Todo), draft: String, busy: Bool, error: Option(String))
+  Model(
+    todos: List(Todo),
+    draft: String,
+    busy: Bool,
+    error: Option(String),
+    motion: Motion,
+  )
+}
+
+/// Client-only animation state. It is never serialised: the server always renders every todo fully settled, and a freshly hydrated client starts with nothing in flight.
+pub type Motion {
+  Motion(
+    /// One spring per todo that is entering (0 → 1) or leaving (→ 0). Todos without a spring are at rest, fully shown.
+    springs: Dict(Int, Spring),
+    /// Todos the server has already deleted but which are still animating out, with the index they were removed from so they shrink in place.
+    leaving: List(#(Int, Todo)),
+    /// Timestamp of the previous animation frame, or `None` when no frame loop is running.
+    last_frame: Option(Float),
+  )
+}
+
+pub fn no_motion() -> Motion {
+  Motion(springs: dict.new(), leaving: [], last_frame: None)
 }
 
 pub type Message {
@@ -23,11 +49,13 @@ pub type Message {
   UserSubmittedToggleForm(List(#(String, String)))
   UserSubmittedDeleteForm(List(#(String, String)))
   TodoListReturned(Result(TodoList, RpcError))
+  /// A `requestAnimationFrame` tick, carrying its timestamp in milliseconds.
+  AnimationFrame(Float)
 }
 
 /// The model both sides agree on when there is nothing server-side to show: the server renders `view(model_with_todos(todos))` from its store, serialises that model into the page, and the client hydrates from the JSON.
 pub fn initial_model() -> Model {
-  Model(todos: [], draft: "", busy: False, error: None)
+  Model(todos: [], draft: "", busy: False, error: None, motion: no_motion())
 }
 
 pub fn model_with_todos(todos: List(Todo)) -> Model {
@@ -83,18 +111,71 @@ pub fn view(model: Model) -> Element(Message) {
         ),
       ],
     ),
-    case model.todos {
+    case displayed_todos(model) {
       [] ->
         html.p([attribute.class("empty")], [
           html.text("No tasks yet. Add one above!"),
         ])
       todos ->
-        html.ul(
+        // Keyed by id so the runtime moves and removes the right DOM nodes when todos come and go mid-animation.
+        keyed.ul(
           [attribute.class("todo-list")],
-          list.map(todos, view_todo(model.busy, _)),
+          list.map(todos, fn(entry) {
+            let #(task, leaving) = entry
+            #(int.to_string(task.id), view_slot(model, task, leaving))
+          }),
         )
     },
   ])
+}
+
+/// The live todos with any still-animating deleted ones spliced back in where they were, each flagged with whether it is leaving.
+fn displayed_todos(model: Model) -> List(#(Todo, Bool)) {
+  let live = list.map(model.todos, fn(task) { #(task, False) })
+  model.motion.leaving
+  |> list.sort(fn(a, b) { int.compare(a.0, b.0) })
+  |> list.fold(live, fn(acc, entry) {
+    let #(index, task) = entry
+    let #(before, after) = list.split(acc, index)
+    list.flatten([before, [#(task, True)], after])
+  })
+}
+
+/// Each todo sits in a slot whose height, opacity and scale follow its spring. Height collapses through a one-row grid whose track goes from `0fr` to `1fr`, which animates the auto height without measuring the DOM. Opacity and height clamp to the 0–1 range; scale and lift use the raw position so the spring's overshoot reads as a small bounce.
+fn view_slot(model: Model, task: Todo, leaving: Bool) -> Element(Message) {
+  let motion_style = case dict.get(model.motion.springs, task.id) {
+    Error(_) -> []
+    Ok(spring) -> {
+      let p = spring.position
+      let shown = float.clamp(p, min: 0.0, max: 1.0)
+      [
+        attribute.style("grid-template-rows", float.to_string(shown) <> "fr"),
+        attribute.style("opacity", float.to_string(shown)),
+        attribute.style(
+          "--scale",
+          float.to_string(0.94 +. 0.06 *. float.max(p, 0.0)),
+        ),
+        attribute.style(
+          "--lift",
+          float.to_string({ 1.0 -. p } *. -10.0) <> "px",
+        ),
+      ]
+    }
+  }
+
+  html.li(
+    [
+      attribute.class("todo-slot"),
+      attribute.aria_hidden(leaving),
+      ..motion_style
+    ],
+    // The unpadded inner box is what the grid track squeezes; the card's own padding, border and margin couldn't shrink below their fixed size.
+    [
+      html.div([attribute.class("todo-slot__inner")], [
+        view_todo(model.busy || leaving, task),
+      ]),
+    ],
+  )
 }
 
 fn view_todo(busy: Bool, task: Todo) -> Element(Message) {
@@ -107,7 +188,7 @@ fn view_todo(busy: Bool, task: Todo) -> Element(Message) {
     False -> "Done"
   }
 
-  html.li([attribute.class(item_class)], [
+  html.div([attribute.class(item_class)], [
     html.span([attribute.class("todo__title")], [
       html.text(task.title),
     ]),
@@ -169,5 +250,5 @@ pub fn model_decoder() -> Decoder(Model) {
   use draft <- decode.field("draft", decode.string)
   use busy <- decode.field("busy", decode.bool)
   use error <- decode.field("error", decode.optional(decode.string))
-  decode.success(Model(todos:, draft:, busy:, error:))
+  decode.success(Model(todos:, draft:, busy:, error:, motion: no_motion()))
 }
