@@ -1,0 +1,41 @@
+# Gleam Tasks
+
+Gleam Tasks is a project-based task board built with Gleam, Lustre, Mist, and SQLite. The page is rendered on the server, hydrated in the browser, and fully usable without JavaScript. Tasks belong to projects, and each task carries notes, a priority, and an optional due date. Data is persisted in a local SQLite database.
+
+## Prerequisites
+
+- Gleam 1.19.2 and Erlang/OTP 29 were used for development, and Gleam 1.11 or newer is required by the locked dependencies.
+- A C toolchain (`gcc`, `make`, and `rebar3`) is required for the first build, because the SQLite NIF is compiled from bundled C source. The first build took 18.81 seconds on the development machine, and later builds reuse the compiled NIF.
+- The `sqlite3` command-line program is optional, and is useful for inspecting the database file directly.
+
+## Run
+
+```bash
+./dev.sh
+```
+
+The script builds the client, starts the server at http://localhost:4000, and then watches **client/src**, **shared/src**, and **server/src**. Client changes rebuild the browser code, and shared and server changes restart the server. The browser should be refreshed after a rebuild.
+
+## Layout
+
+- **shared/** contains the model, the view, the wire codecs, the spring animation code, and the pure reorder and filtering logic. It is compiled for both targets, so it must not contain target-specific code.
+- **client/** contains the browser update loop and the stylesheet in **client/static/styles.css**.
+- **server/** contains the Mist server, the RPC dispatch, and the SQLite store in **server/src/todo_store.gleam**.
+- **server/data/todos.db** is the runtime database. It is created on first run and is not committed.
+
+## Test
+
+```bash
+cd shared && gleam test
+cd ../server && gleam test
+cd ../client && gleam build
+python3 scripts/check_comments.py
+```
+
+The shared tests cover the codecs, the model round trip, the rendered view, the filtering, and the reorder helpers. The server tests cover CRUD, restart persistence, the version 1 to version 2 migration, projects, editing, and per-project moves.
+
+## Notes
+
+- Every mutation returns the whole board, so the client replaces its model instead of reconciling deltas.
+- Dragging is available for a single selected project in manual order with no search term or status filter applied. Up and down buttons are shown otherwise, and the same buttons are the no-JavaScript path.
+- Issues encountered with the stack are recorded in **ISSUES.md**.

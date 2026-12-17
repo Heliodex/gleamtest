@@ -39,15 +39,15 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 
 ## 6. The SQLite NIF requires a C toolchain at build time
 
-- **Status:** open
-- **Evidence:** The first build compiled the bundled SQLite C source through the Erlang build tooling, and the build took 18.81 seconds on this machine.
+- **Status:** documented in this repository; upstream package documentation still open
+- **Evidence:** The first build compiled the bundled SQLite C source through the Erlang build tooling, and the build took 18.81 seconds on this machine. The prerequisite and the expected first-build time are now stated in **README.md**.
 - **Impact:** A machine without `gcc`, `make`, and `rebar3` cannot build the server, and a clean build is materially slower.
 - **Suggested fix:** Prebuilt NIFs should be published where licensing permits, and the toolchain requirement should be stated in the package documentation.
 
 ## 7. The Gleam formatter does not unwrap comments
 
-- **Status:** open
-- **Evidence:** Hard-wrapped comment paragraphs were preserved verbatim by `gleam format`, and 13 paragraphs had to be unwrapped manually.
+- **Status:** fixed in this repository by a lint check; upstream formatter behaviour still open
+- **Evidence:** Hard-wrapped comment paragraphs were preserved verbatim by `gleam format`, and 13 paragraphs had to be unwrapped manually. **scripts/check_comments.py** now rejects hard-wrapped comment sentences, is wired into **all.sh**, passes on the repository, and was verified to reject a deliberately wrapped sample.
 - **Impact:** Comment wrapping has to be policed by hand, and formatted code with unwrapped comments is produced.
 - **Suggested fix:** The formatter should offer an unwrap mode for prose comments, or the style rule should be enforced by a lint check.
 
