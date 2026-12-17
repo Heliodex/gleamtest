@@ -53,8 +53,8 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 
 ## 8. The development script does not watch server sources
 
-- **Status:** open
-- **Evidence:** The header of **dev.sh** states that changes to server sources require a manual restart, and only client and shared sources are watched.
+- **Status:** fixed in this repository
+- **Evidence:** **dev.sh** now snapshots **server/src** alongside the client and shared trees, and a change restarts the server automatically. The fix was verified by touching a server source file, observing the restart in the script output, and receiving a 200 response afterwards.
 - **Impact:** Server changes were followed by manual process restarts during every iteration of the work described in this log.
 - **Suggested fix:** The script should watch the server sources as well, and the server process should be restarted automatically.
 

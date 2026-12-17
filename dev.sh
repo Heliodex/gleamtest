@@ -3,7 +3,11 @@
 #
 #   ./dev.sh
 #
-# Builds the client, starts the server (http://localhost:4000), then watches client/src and shared/src: client changes rebuild the client JS the server hands out, shared changes also restart the server. Refresh the browser after a rebuild. Changes to server/src need a restart (Ctrl-C and run again).
+# Builds the client, and starts the server (http://localhost:4000).
+# Watches client/src, shared/src, and server/src.
+# Client changes rebuild the client JS the server hands out.
+# Shared and server changes restart the server.
+# Refresh the browser after a rebuild.
 set -uo pipefail
 
 cd "$(dirname "$0")"
@@ -47,9 +51,19 @@ start_server
 
 client_hash=$(snapshot client/src)
 shared_hash=$(snapshot shared/src)
+server_hash=$(snapshot server/src)
 
 while kill -0 "$SERVER_PID" 2>/dev/null; do
 	sleep 0.5
+
+	new_server_hash=$(snapshot server/src)
+	if [ "$new_server_hash" != "$server_hash" ]; then
+		server_hash="$new_server_hash"
+		echo "[dev] server/ changed"
+		stop_server
+		start_server
+		continue
+	fi
 
 	new_shared_hash=$(snapshot shared/src)
 	if [ "$new_shared_hash" != "$shared_hash" ]; then
@@ -58,6 +72,7 @@ while kill -0 "$SERVER_PID" 2>/dev/null; do
 		if build_client; then
 			stop_server
 			start_server
+			server_hash=$(snapshot server/src)
 		fi
 		continue
 	fi
