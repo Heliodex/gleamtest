@@ -81,8 +81,8 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 
 ## 12. Animation is driven by the wall clock
 
-- **Status:** open
-- **Evidence:** The spring loop is advanced by `requestAnimationFrame` timestamps in **client/src/client.gleam**, and a background tab received no frames during automated testing, so measured geometry was distorted mid-animation. During the revamp, deleted project tasks likewise remained in the DOM until a reload completed the exit animation, and intermediate snapshots showed stale lists after rapid select changes.
+- **Status:** partly fixed in this repository; background-tab throttling remains browser behaviour
+- **Evidence:** The spring loop is advanced by `requestAnimationFrame` timestamps in **client/src/client.gleam**, and a background tab received no frames during automated testing, so measured geometry was distorted mid-animation. During the revamp, deleted project tasks likewise remained in the DOM until a reload completed the exit animation, and intermediate snapshots showed stale lists after rapid select changes. The `tick` function is now public and is exercised with synthetic timestamps in **client/test/client_test.gleam**, so the animation can be stepped deterministically in tests even though a background tab still receives no frames.
 - **Impact:** Drag behaviour in a background tab cannot be reproduced reliably, and the animation code can only be unit tested through the pure `step` function.
 - **Suggested fix:** The frame source should be injectable, so tests can step the animation deterministically.
 

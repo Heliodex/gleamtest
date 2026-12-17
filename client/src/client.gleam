@@ -510,8 +510,8 @@ fn is_moving(motion: Motion) -> Bool {
   || !dict.is_empty(dict.filter(motion.shifts, moving))
 }
 
-/// Advance every spring by the real time since the last frame, drop settled ones (and the leaving todos they belonged to), and keep the loop going only while anything is still moving.
-fn tick(motion: Motion, now: Float) -> #(Motion, Effect(Message)) {
+/// Advance every spring by the real time since the last frame, drop settled ones (and the leaving todos they belonged to), and keep the loop going only while anything is still moving. Public so tests can step the animation with synthetic timestamps instead of a real frame source.
+pub fn tick(motion: Motion, now: Float) -> #(Motion, Effect(Message)) {
   let dt = case motion.last_frame {
     Some(last) if last >=. 0.0 -> float.min({ now -. last } /. 1000.0, 0.064)
     _ -> 1.0 /. 60.0
