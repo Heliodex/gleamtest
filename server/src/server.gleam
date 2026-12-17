@@ -4,9 +4,12 @@ import gleam/erlang/process
 import gleam/http.{Post}
 import gleam/http/request.{type Request}
 import gleam/http/response.{Response}
+import gleam/int
 import gleam/io
 import gleam/json
 import gleam/string
+import gleam/time/calendar
+import gleam/time/timestamp
 import gleam/uri
 import lustre/attribute
 import lustre/element
@@ -14,7 +17,7 @@ import lustre/element/html
 import mist.{type Connection}
 import page
 import rpc_server
-import shared.{TodoList}
+import shared
 import simplifile
 import todo_store.{type Store}
 
@@ -67,10 +70,22 @@ fn page_shell(model: page.Model) -> String {
   element.to_document_string(document)
 }
 
-/// The no-JavaScript path for all three forms: parse the posted fields, apply the matching store operation (the same one the RPC callback would), and re-render the whole page with the resulting todos. With JavaScript the submits are intercepted client-side and this handler is never hit.
+/// The current UTC date in `YYYY-MM-DD` form, so the shared view can mark overdue tasks without either target needing a clock.
+fn today_string() -> String {
+  let #(date, _) =
+    timestamp.system_time() |> timestamp.to_calendar(calendar.utc_offset)
+  string.pad_start(int.to_string(date.year), 4, "0")
+  <> "-"
+  <> string.pad_start(int.to_string(calendar.month_to_int(date.month)), 2, "0")
+  <> "-"
+  <> string.pad_start(int.to_string(date.day), 2, "0")
+}
+
+/// The no-JavaScript path for all forms: parse the posted fields, apply the matching store operation (the same one the RPC callback would), and re-render the whole page with the resulting board. With JavaScript the submits are intercepted client-side and this handler is never hit.
 fn handle_todo_form(
   req: Request(Connection),
-  action: fn(List(#(String, String))) -> List(shared.Todo),
+  today: String,
+  action: fn(List(#(String, String))) -> shared.Board,
 ) {
   case req.method {
     Post ->
@@ -85,7 +100,7 @@ fn handle_todo_form(
                 Ok(fields) -> fields
                 Error(_) -> []
               }
-              let model = page.model_with_todos(action(fields))
+              let model = page.model_with_board(action(fields), today)
 
               string_response(200, page_shell(model), [
                 #("Content-Type", "text/html"),
@@ -97,37 +112,71 @@ fn handle_todo_form(
   }
 }
 
-fn handle_request(store: Store, routes, req: Request(Connection)) {
+fn handle_request(
+  store: Store,
+  today: String,
+  routes,
+  req: Request(Connection),
+) {
   case req.path {
     "/" ->
       string_response(
         200,
-        page_shell(page.model_with_todos(todo_store.list_todos(store))),
+        page_shell(page.model_with_board(todo_store.snapshot(store), today)),
         [#("Content-Type", "text/html")],
       )
 
     "/todos/add" ->
-      handle_todo_form(req, fn(fields) {
-        todo_store.add_todo(store, page.field_string(fields, "title"))
+      handle_todo_form(req, today, fn(fields) {
+        todo_store.add_todo(
+          store,
+          page.field_string(fields, "title"),
+          page.field_int(fields, "project_id", -1),
+          page.field_priority(fields, "priority"),
+          page.field_due(fields, "due"),
+          page.field_string(fields, "notes"),
+        )
+      })
+
+    "/todos/edit" ->
+      handle_todo_form(req, today, fn(fields) {
+        todo_store.edit_todo(
+          store,
+          page.field_int(fields, "id", -1),
+          page.field_string(fields, "title"),
+          page.field_string(fields, "notes"),
+          page.field_priority(fields, "priority"),
+          page.field_due(fields, "due"),
+        )
       })
 
     "/todos/toggle" ->
-      handle_todo_form(req, fn(fields) {
+      handle_todo_form(req, today, fn(fields) {
         todo_store.toggle_todo(store, page.field_int(fields, "id", -1))
       })
 
     "/todos/delete" ->
-      handle_todo_form(req, fn(fields) {
+      handle_todo_form(req, today, fn(fields) {
         todo_store.delete_todo(store, page.field_int(fields, "id", -1))
       })
 
     "/todos/move" ->
-      handle_todo_form(req, fn(fields) {
+      handle_todo_form(req, today, fn(fields) {
         todo_store.move_todo(
           store,
           page.field_int(fields, "id", -1),
           page.field_int(fields, "index", 0),
         )
+      })
+
+    "/projects/add" ->
+      handle_todo_form(req, today, fn(fields) {
+        todo_store.add_project(store, page.field_string(fields, "name"))
+      })
+
+    "/projects/delete" ->
+      handle_todo_form(req, today, fn(fields) {
+        todo_store.delete_project(store, page.field_int(fields, "id", -1))
       })
 
     "/styles.css" ->
@@ -155,28 +204,52 @@ pub fn main() {
   io.println("Hello from server!")
 
   let store = todo_store.start()
+  let today = today_string()
 
   // One line per endpoint, however many there are: the route list is the whole registry, and dispatch replaces the per-endpoint nested case this used to be.
   let routes = [
     rpc_server.route(shared.list_todos_func(), fn(_req) {
-      TodoList(todos: todo_store.list_todos(store))
+      todo_store.snapshot(store)
     }),
     rpc_server.route(shared.add_todo_func(), fn(req) {
-      TodoList(todos: todo_store.add_todo(store, req.title))
+      todo_store.add_todo(
+        store,
+        req.title,
+        req.project_id,
+        req.priority,
+        req.due,
+        req.notes,
+      )
+    }),
+    rpc_server.route(shared.edit_todo_func(), fn(req) {
+      todo_store.edit_todo(
+        store,
+        req.id,
+        req.title,
+        req.notes,
+        req.priority,
+        req.due,
+      )
     }),
     rpc_server.route(shared.toggle_todo_func(), fn(req) {
-      TodoList(todos: todo_store.toggle_todo(store, req.id))
+      todo_store.toggle_todo(store, req.id)
     }),
     rpc_server.route(shared.move_todo_func(), fn(req) {
-      TodoList(todos: todo_store.move_todo(store, req.id, req.index))
+      todo_store.move_todo(store, req.id, req.index)
     }),
     rpc_server.route(shared.delete_todo_func(), fn(req) {
-      TodoList(todos: todo_store.delete_todo(store, req.id))
+      todo_store.delete_todo(store, req.id)
+    }),
+    rpc_server.route(shared.add_project_func(), fn(req) {
+      todo_store.add_project(store, req.name)
+    }),
+    rpc_server.route(shared.delete_project_func(), fn(req) {
+      todo_store.delete_project(store, req.id)
     }),
   ]
 
   let ok =
-    mist.new(fn(req) { handle_request(store, routes, req) })
+    mist.new(fn(req) { handle_request(store, today, routes, req) })
     |> mist.bind("localhost")
     |> mist.with_ipv6
     |> mist.port(4000)

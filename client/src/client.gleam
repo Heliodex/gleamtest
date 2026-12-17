@@ -5,7 +5,7 @@ import gleam/javascript/array
 import gleam/javascript/promise
 import gleam/json
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/set
 import gleam/string
@@ -13,10 +13,12 @@ import lustre
 import lustre/effect.{type Effect}
 import page.{
   type Drag, type Message, type Model, type Motion, type Slot, AnimationFrame,
-  Drag, DragMeasured, Model, Motion, NudgeMeasured, PointerMoved,
-  PointerReleased, Slot, TodoListReturned, UserNudgedHandle, UserPressedHandle,
-  UserSubmittedAddForm, UserSubmittedDeleteForm, UserSubmittedToggleForm,
-  UserTypedTitle,
+  BoardReturned, Drag, DragMeasured, Model, Motion, NudgeMeasured, PointerMoved,
+  PointerReleased, Slot, UserChangedSortOrder, UserChangedStatusFilter,
+  UserNudgedHandle, UserPressedHandle, UserSelectedProject, UserSubmittedAddForm,
+  UserSubmittedAddProjectForm, UserSubmittedDeleteForm,
+  UserSubmittedDeleteProjectForm, UserSubmittedEditForm, UserSubmittedToggleForm,
+  UserTypedSearch, UserTypedTitle,
 }
 import plinth/browser/document
 import plinth/browser/dom_rect
@@ -24,7 +26,9 @@ import plinth/browser/element
 import plinth/browser/window
 import rpc_client
 import shared.{
-  type Todo, AddTodoRequest, DeleteTodoRequest, MoveTodoRequest,
+  type AddProjectRequest, type AddTodoRequest, type DeleteProjectRequest,
+  type EditTodoRequest, type Todo, AddProjectRequest, AddTodoRequest,
+  DeleteProjectRequest, DeleteTodoRequest, EditTodoRequest, MoveTodoRequest,
   ToggleTodoRequest,
 }
 import spring.{type Spring}
@@ -59,18 +63,98 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
   case message {
     UserTypedTitle(text) -> #(Model(..model, draft: text), effect.none())
 
-    UserSubmittedAddForm(_) ->
-      case string.trim(model.draft) {
-        "" -> #(
-          Model(..model, error: Some("Title cannot be empty.")),
-          effect.none(),
-        )
-        title ->
-          case model.busy {
-            True -> #(model, effect.none())
-            False -> #(Model(..model, busy: True, error: None), call_add(title))
+    UserSubmittedAddForm(fields) ->
+      case model.busy {
+        True -> #(model, effect.none())
+        False -> {
+          let title = case string.trim(page.field_string(fields, "title")) {
+            "" -> string.trim(model.draft)
+            trimmed -> trimmed
+          }
+          case title {
+            "" -> #(
+              Model(..model, error: Some("Title cannot be empty.")),
+              effect.none(),
+            )
+            _ -> #(
+              Model(..model, busy: True, error: None),
+              call_add(AddTodoRequest(
+                title:,
+                project_id: page.field_int(fields, "project_id", -1),
+                priority: page.field_priority(fields, "priority"),
+                due: page.field_due(fields, "due"),
+                notes: string.trim(page.field_string(fields, "notes")),
+              )),
+            )
+          }
+        }
+      }
+
+    UserSubmittedEditForm(fields) ->
+      case model.busy {
+        True -> #(model, effect.none())
+        False ->
+          case string.trim(page.field_string(fields, "title")) {
+            "" -> #(
+              Model(..model, error: Some("Title cannot be empty.")),
+              effect.none(),
+            )
+            title -> #(
+              Model(..model, busy: True, error: None),
+              call_edit(EditTodoRequest(
+                id: page.field_int(fields, "id", -1),
+                title:,
+                notes: string.trim(page.field_string(fields, "notes")),
+                priority: page.field_priority(fields, "priority"),
+                due: page.field_due(fields, "due"),
+              )),
+            )
           }
       }
+
+    UserSubmittedAddProjectForm(fields) ->
+      case model.busy {
+        True -> #(model, effect.none())
+        False ->
+          case string.trim(page.field_string(fields, "name")) {
+            "" -> #(
+              Model(..model, error: Some("Project name cannot be empty.")),
+              effect.none(),
+            )
+            name -> #(
+              Model(..model, busy: True, error: None),
+              call_add_project(AddProjectRequest(name:)),
+            )
+          }
+      }
+
+    UserSubmittedDeleteProjectForm(fields) ->
+      case model.busy {
+        True -> #(model, effect.none())
+        False -> #(
+          Model(..model, busy: True, error: None),
+          call_delete_project(
+            DeleteProjectRequest(id: page.field_int(fields, "id", -1)),
+          ),
+        )
+      }
+
+    UserSelectedProject(selected) -> #(
+      Model(..model, selected_project: selected),
+      effect.none(),
+    )
+
+    UserTypedSearch(text) -> #(Model(..model, search: text), effect.none())
+
+    UserChangedStatusFilter(value) -> #(
+      Model(..model, status_filter: page.status_filter_from_string(value)),
+      effect.none(),
+    )
+
+    UserChangedSortOrder(value) -> #(
+      Model(..model, sort_order: page.sort_order_from_string(value)),
+      effect.none(),
+    )
 
     UserSubmittedToggleForm(fields) ->
       case model.busy {
@@ -90,11 +174,23 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
         )
       }
 
-    TodoListReturned(Ok(list)) -> {
-      let motion = reconcile(model.motion, model.todos, list.todos)
+    BoardReturned(Ok(board)) -> {
+      let motion = reconcile(model.motion, model.todos, board.todos)
       let #(motion, frame) = ensure_frame_loop(motion)
       #(
-        Model(todos: list.todos, draft: "", busy: False, error: None, motion:),
+        Model(
+          ..model,
+          todos: board.todos,
+          projects: board.projects,
+          draft: "",
+          busy: False,
+          error: None,
+          selected_project: validated_selected_project(
+            model.selected_project,
+            board.projects,
+          ),
+          motion:,
+        ),
         frame,
       )
     }
@@ -105,12 +201,12 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
     }
 
     UserPressedHandle(id, y) ->
-      case model.busy, model.motion.drag {
-        False, None -> #(
+      case model.busy, model.motion.drag, page.drag_enabled(model) {
+        False, None, True -> #(
           model,
           measure(model.motion.shifts, fn(slots) { DragMeasured(id, y, slots) }),
         )
-        _, _ -> #(model, effect.none())
+        _, _, _ -> #(model, effect.none())
       }
 
     DragMeasured(id, y, slots) ->
@@ -154,14 +250,14 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
       }
 
     UserNudgedHandle(id, delta) ->
-      case model.busy, model.motion.drag {
-        False, None -> #(
+      case model.busy, model.motion.drag, page.drag_enabled(model) {
+        False, None, True -> #(
           model,
           measure(model.motion.shifts, fn(slots) {
             NudgeMeasured(id, delta, slots)
           }),
         )
-        _, _ -> #(model, effect.none())
+        _, _, _ -> #(model, effect.none())
       }
 
     // A keyboard move is a drag that never moves the pointer: drop straight at the neighbouring index and let the springs carry both todos there.
@@ -176,7 +272,7 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
         }
       }
 
-    TodoListReturned(Error(error)) -> #(
+    BoardReturned(Error(error)) -> #(
       Model(
         ..model,
         busy: False,
@@ -288,7 +384,7 @@ fn drop(model: Model, drag: Drag) -> #(Model, Effect(Message)) {
     False -> #(
       Model(
         ..model,
-        todos: shared.move_todo(model.todos, drag.id, drag.to_index),
+        todos: shared.move_todo_in_project(model.todos, drag.id, drag.to_index),
         busy: True,
         error: None,
         motion:,
@@ -352,7 +448,7 @@ fn call_move(id: Int, index: Int) -> Effect(Message) {
   effect.from(fn(dispatch) {
     let _ =
       rpc_client.invoke(shared.move_todo_func(), MoveTodoRequest(id:, index:))
-      |> promise.map(fn(result) { dispatch(TodoListReturned(result)) })
+      |> promise.map(fn(result) { dispatch(BoardReturned(result)) })
 
     Nil
   })
@@ -441,11 +537,35 @@ fn next_frame() -> Effect(Message) {
 
 // EFFECTS ---------------------------------------------------------------------
 
-fn call_add(title: String) -> Effect(Message) {
+fn validated_selected_project(
+  selected: Option(Int),
+  projects: List(shared.Project),
+) -> Option(Int) {
+  case selected {
+    Some(id) ->
+      case list.any(projects, fn(project) { project.id == id }) {
+        True -> Some(id)
+        False -> None
+      }
+    None -> None
+  }
+}
+
+fn call_add(request: AddTodoRequest) -> Effect(Message) {
   effect.from(fn(dispatch) {
     let _ =
-      rpc_client.invoke(shared.add_todo_func(), AddTodoRequest(title: title))
-      |> promise.map(fn(result) { dispatch(TodoListReturned(result)) })
+      rpc_client.invoke(shared.add_todo_func(), request)
+      |> promise.map(fn(result) { dispatch(BoardReturned(result)) })
+
+    Nil
+  })
+}
+
+fn call_edit(request: EditTodoRequest) -> Effect(Message) {
+  effect.from(fn(dispatch) {
+    let _ =
+      rpc_client.invoke(shared.edit_todo_func(), request)
+      |> promise.map(fn(result) { dispatch(BoardReturned(result)) })
 
     Nil
   })
@@ -455,7 +575,7 @@ fn call_toggle(id: Int) -> Effect(Message) {
   effect.from(fn(dispatch) {
     let _ =
       rpc_client.invoke(shared.toggle_todo_func(), ToggleTodoRequest(id: id))
-      |> promise.map(fn(result) { dispatch(TodoListReturned(result)) })
+      |> promise.map(fn(result) { dispatch(BoardReturned(result)) })
 
     Nil
   })
@@ -465,7 +585,27 @@ fn call_delete(id: Int) -> Effect(Message) {
   effect.from(fn(dispatch) {
     let _ =
       rpc_client.invoke(shared.delete_todo_func(), DeleteTodoRequest(id: id))
-      |> promise.map(fn(result) { dispatch(TodoListReturned(result)) })
+      |> promise.map(fn(result) { dispatch(BoardReturned(result)) })
+
+    Nil
+  })
+}
+
+fn call_add_project(request: AddProjectRequest) -> Effect(Message) {
+  effect.from(fn(dispatch) {
+    let _ =
+      rpc_client.invoke(shared.add_project_func(), request)
+      |> promise.map(fn(result) { dispatch(BoardReturned(result)) })
+
+    Nil
+  })
+}
+
+fn call_delete_project(request: DeleteProjectRequest) -> Effect(Message) {
+  effect.from(fn(dispatch) {
+    let _ =
+      rpc_client.invoke(shared.delete_project_func(), request)
+      |> promise.map(fn(result) { dispatch(BoardReturned(result)) })
 
     Nil
   })

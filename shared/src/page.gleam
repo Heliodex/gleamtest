@@ -7,21 +7,46 @@ import gleam/int
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/order.{Eq, Gt, Lt}
 import gleam/result
+import gleam/string
 import lustre/attribute
 import lustre/element.{type Element, none}
 import lustre/element/html
 import lustre/element/keyed
 import lustre/event
-import shared.{type RpcError, type Todo, type TodoList}
+import shared.{
+  type Board, type Priority, type Project, type RpcError, type Todo, High, Low,
+  Medium,
+}
 import spring.{type Spring}
+
+/// Which tasks are shown by completion state.
+pub type StatusFilter {
+  AllTasks
+  ActiveTasks
+  CompletedTasks
+}
+
+/// How the shown tasks are ordered. `ManualOrder` is the stored order that dragging edits.
+pub type SortOrder {
+  ManualOrder
+  DueOrder
+  PriorityOrder
+}
 
 pub type Model {
   Model(
     todos: List(Todo),
+    projects: List(Project),
+    today: String,
     draft: String,
     busy: Bool,
     error: Option(String),
+    selected_project: Option(Int),
+    search: String,
+    status_filter: StatusFilter,
+    sort_order: SortOrder,
     motion: Motion,
   )
 }
@@ -74,7 +99,14 @@ pub type Message {
   UserSubmittedAddForm(List(#(String, String)))
   UserSubmittedToggleForm(List(#(String, String)))
   UserSubmittedDeleteForm(List(#(String, String)))
-  TodoListReturned(Result(TodoList, RpcError))
+  UserSubmittedEditForm(List(#(String, String)))
+  UserSubmittedAddProjectForm(List(#(String, String)))
+  UserSubmittedDeleteProjectForm(List(#(String, String)))
+  UserSelectedProject(Option(Int))
+  UserTypedSearch(String)
+  UserChangedStatusFilter(String)
+  UserChangedSortOrder(String)
+  BoardReturned(Result(Board, RpcError))
   /// A `requestAnimationFrame` tick, carrying its timestamp in milliseconds.
   AnimationFrame(Float)
   /// Pointer pressed on a todo's drag handle, at this clientY.
@@ -90,13 +122,25 @@ pub type Message {
   PointerReleased
 }
 
-/// The model both sides agree on when there is nothing server-side to show: the server renders `view(model_with_todos(todos))` from its store, serialises that model into the page, and the client hydrates from the JSON.
+/// The model both sides agree on when there is nothing server-side to show: the server renders `view(model_with_board(board, today))` from its store, serialises that model into the page, and the client hydrates from the JSON.
 pub fn initial_model() -> Model {
-  Model(todos: [], draft: "", busy: False, error: None, motion: no_motion())
+  Model(
+    todos: [],
+    projects: [],
+    today: "",
+    draft: "",
+    busy: False,
+    error: None,
+    selected_project: None,
+    search: "",
+    status_filter: AllTasks,
+    sort_order: ManualOrder,
+    motion: no_motion(),
+  )
 }
 
-pub fn model_with_todos(todos: List(Todo)) -> Model {
-  Model(..initial_model(), todos:)
+pub fn model_with_board(board: Board, today: String) -> Model {
+  Model(..initial_model(), todos: board.todos, projects: board.projects, today:)
 }
 
 /// Read an integer field out of submitted form data, falling back when it's missing or not an integer – form data is untrusted input on both paths.
@@ -120,12 +164,31 @@ pub fn field_string(fields: List(#(String, String)), name: String) -> String {
   list.key_find(fields, name) |> result.unwrap("")
 }
 
+/// Read a priority field out of submitted form data, falling back to `Medium`.
+pub fn field_priority(
+  fields: List(#(String, String)),
+  name: String,
+) -> Priority {
+  shared.priority_or_medium(field_string(fields, name))
+}
+
+/// Read a due-date field out of submitted form data, returning `None` for an empty or invalid value.
+pub fn field_due(
+  fields: List(#(String, String)),
+  name: String,
+) -> Option(String) {
+  shared.parse_due(field_string(fields, name))
+}
+
 pub fn view(model: Model) -> Element(Message) {
   // `is-dragging` is derived from the model rather than toggled on the document element: the drag state already lives here, so the class can never disagree with it. The root also carries the drag's pointer handlers, but only while a drag is active – attached then, they see every move that bubbles up from the list; unattached, ordinary pointer movement dispatches nothing.
   let root_attrs = [
     attribute.classes([
       #("app", True),
       #("is-dragging", option.is_some(model.motion.drag)),
+      #("has-project", option.is_some(model.selected_project)),
+      #("is-filtered", filters_active(model)),
+      #("is-sorted", model.sort_order != ManualOrder),
     ]),
     ..case model.motion.drag {
       None -> []
@@ -142,6 +205,8 @@ pub fn view(model: Model) -> Element(Message) {
       Some(error) -> html.p([attribute.class("error")], [html.text(error)])
       None -> none()
     },
+    view_projects(model),
+    view_controls(model),
     html.form(
       [
         attribute.class("add-form"),
@@ -150,24 +215,54 @@ pub fn view(model: Model) -> Element(Message) {
         event.on_submit(UserSubmittedAddForm),
       ],
       [
-        html.input([
-          attribute.type_("text"),
-          attribute.name("title"),
-          attribute.placeholder("What needs doing?"),
-          attribute.value(model.draft),
-          event.on_input(UserTypedTitle),
+        html.div([attribute.class("add-form__row")], [
+          html.input([
+            attribute.type_("text"),
+            attribute.name("title"),
+            attribute.placeholder("What needs doing?"),
+            attribute.value(model.draft),
+            event.on_input(UserTypedTitle),
+          ]),
+          html.button(
+            [attribute.type_("submit"), attribute.disabled(model.busy)],
+            [html.text("Add task")],
+          ),
         ]),
-        html.button(
-          [attribute.type_("submit"), attribute.disabled(model.busy)],
-          [html.text("Add")],
-        ),
+        html.div([attribute.class("add-form__options")], [
+          html.label([], [
+            html.text("Project "),
+            html.select([attribute.name("project_id")], project_options(model)),
+          ]),
+          html.label([], [
+            html.text("Priority "),
+            html.select([attribute.name("priority")], priority_options(Medium)),
+          ]),
+          html.label([], [
+            html.text("Due "),
+            html.input([attribute.type_("date"), attribute.name("due")]),
+          ]),
+          html.label([], [
+            html.text("Notes "),
+            html.input([
+              attribute.type_("text"),
+              attribute.name("notes"),
+              attribute.placeholder("Notes (optional)"),
+            ]),
+          ]),
+        ]),
       ],
     ),
-    case displayed_todos(model) {
-      [] ->
-        html.p([attribute.class("empty")], [
-          html.text("No tasks yet. Add one above!"),
+    case drag_enabled(model) {
+      True -> none()
+      False ->
+        html.p([attribute.class("reorder-hint")], [
+          html.text(
+            "Select a project and use manual order to drag tasks into place.",
+          ),
         ])
+    },
+    case displayed_todos(model) {
+      [] -> html.p([attribute.class("empty")], [html.text(empty_text(model))])
       todos ->
         // Keyed by id so the runtime moves and removes the right DOM nodes when todos come and go mid-animation.
         keyed.ul(
@@ -181,16 +276,340 @@ pub fn view(model: Model) -> Element(Message) {
   ])
 }
 
-/// The live todos with any still-animating deleted ones spliced back in where they were, each flagged with whether it is leaving.
+pub fn filters_active(model: Model) -> Bool {
+  string.trim(model.search) != "" || model.status_filter != AllTasks
+}
+
+/// Dragging is available only for the stored manual order of a single project with no search term or status filter applied, because the drop index is counted in the shown list.
+pub fn drag_enabled(model: Model) -> Bool {
+  option.is_some(model.selected_project)
+  && model.sort_order == ManualOrder
+  && !filters_active(model)
+}
+
+pub fn status_filter_from_string(value: String) -> StatusFilter {
+  case value {
+    "active" -> ActiveTasks
+    "completed" -> CompletedTasks
+    _ -> AllTasks
+  }
+}
+
+pub fn sort_order_from_string(value: String) -> SortOrder {
+  case value {
+    "due" -> DueOrder
+    "priority" -> PriorityOrder
+    _ -> ManualOrder
+  }
+}
+
+fn empty_text(model: Model) -> String {
+  case model.todos {
+    [] -> "No tasks yet. Add one above!"
+    _ ->
+      case model.selected_project {
+        Some(_) ->
+          "No tasks in this project match the current search or filter."
+        None -> "No tasks match the current search or filter."
+      }
+  }
+}
+
+fn active_count(todos: List(Todo), selected: Option(Int)) -> Int {
+  list.count(todos, fn(task) {
+    !task.done
+    && case selected {
+      None -> True
+      Some(id) -> task.project_id == id
+    }
+  })
+}
+
+fn project_name(projects: List(Project), id: Int) -> String {
+  list.find(projects, fn(project) { project.id == id })
+  |> result.map(fn(project) { project.name })
+  |> result.unwrap("Unknown project")
+}
+
+fn default_project_id(model: Model) -> Int {
+  let first =
+    list.first(model.projects)
+    |> result.map(fn(p) { p.id })
+    |> result.unwrap(-1)
+  case model.selected_project {
+    Some(id) ->
+      case list.any(model.projects, fn(project) { project.id == id }) {
+        True -> id
+        False -> first
+      }
+    None -> first
+  }
+}
+
+fn project_options(model: Model) -> List(Element(Message)) {
+  let default = default_project_id(model)
+  list.map(model.projects, fn(project) {
+    html.option(
+      [
+        attribute.value(int.to_string(project.id)),
+        attribute.selected(project.id == default),
+      ],
+      project.name,
+    )
+  })
+}
+
+fn priority_label(priority: Priority) -> String {
+  case priority {
+    Low -> "Low"
+    Medium -> "Medium"
+    High -> "High"
+  }
+}
+
+fn priority_options(selected: Priority) -> List(Element(Message)) {
+  list.map([Low, Medium, High], fn(priority) {
+    html.option(
+      [
+        attribute.value(shared.priority_to_string(priority)),
+        attribute.selected(priority == selected),
+      ],
+      priority_label(priority),
+    )
+  })
+}
+
+fn view_projects(model: Model) -> Element(Message) {
+  let tab = fn(label: String, selected: Option(Int)) {
+    html.button(
+      [
+        attribute.type_("button"),
+        attribute.class("project-tab"),
+        attribute.classes([
+          #("project-tab--selected", model.selected_project == selected),
+        ]),
+        attribute.aria_pressed(case model.selected_project == selected {
+          True -> "true"
+          False -> "false"
+        }),
+        attribute.disabled(model.busy),
+        event.on_click(UserSelectedProject(selected)),
+      ],
+      [html.text(label)],
+    )
+  }
+
+  let all_label =
+    "All tasks (" <> int.to_string(active_count(model.todos, None)) <> ")"
+  let tabs =
+    list.map(model.projects, fn(project) {
+      tab(
+        project.name
+          <> " ("
+          <> int.to_string(active_count(model.todos, Some(project.id)))
+          <> ")",
+        Some(project.id),
+      )
+    })
+
+  let delete_form = case
+    model.selected_project,
+    list.length(model.projects) > 1
+  {
+    Some(id), True ->
+      html.form(
+        [
+          attribute.class("project-delete"),
+          attribute.method("post"),
+          attribute.action("/projects/delete"),
+          event.on_submit(UserSubmittedDeleteProjectForm),
+        ],
+        [
+          html.input([
+            attribute.type_("hidden"),
+            attribute.name("id"),
+            attribute.value(int.to_string(id)),
+          ]),
+          html.button(
+            [
+              attribute.type_("submit"),
+              attribute.class("project-delete__button"),
+              attribute.disabled(model.busy),
+            ],
+            [html.text("Delete project")],
+          ),
+        ],
+      )
+    _, _ -> none()
+  }
+
+  html.section([attribute.class("projects"), attribute.aria_label("Projects")], [
+    html.div([attribute.class("project-tabs")], [tab(all_label, None), ..tabs]),
+    delete_form,
+    html.form(
+      [
+        attribute.class("project-add"),
+        attribute.method("post"),
+        attribute.action("/projects/add"),
+        event.on_submit(UserSubmittedAddProjectForm),
+      ],
+      [
+        html.input([
+          attribute.type_("text"),
+          attribute.name("name"),
+          attribute.placeholder("New project name"),
+          attribute.aria_label("New project name"),
+        ]),
+        html.button(
+          [attribute.type_("submit"), attribute.disabled(model.busy)],
+          [html.text("Add project")],
+        ),
+      ],
+    ),
+  ])
+}
+
+fn view_controls(model: Model) -> Element(Message) {
+  html.div([attribute.class("controls")], [
+    html.input([
+      attribute.type_("text"),
+      attribute.class("controls__search"),
+      attribute.placeholder("Search tasks"),
+      attribute.aria_label("Search tasks"),
+      attribute.value(model.search),
+      event.on_input(UserTypedSearch),
+    ]),
+    html.label([attribute.class("controls__field")], [
+      html.text("Status "),
+      html.select([event.on_change(UserChangedStatusFilter)], [
+        html.option(
+          [
+            attribute.value("all"),
+            attribute.selected(model.status_filter == AllTasks),
+          ],
+          "All",
+        ),
+        html.option(
+          [
+            attribute.value("active"),
+            attribute.selected(model.status_filter == ActiveTasks),
+          ],
+          "Active",
+        ),
+        html.option(
+          [
+            attribute.value("completed"),
+            attribute.selected(model.status_filter == CompletedTasks),
+          ],
+          "Completed",
+        ),
+      ]),
+    ]),
+    html.label([attribute.class("controls__field")], [
+      html.text("Sort "),
+      html.select([event.on_change(UserChangedSortOrder)], [
+        html.option(
+          [
+            attribute.value("manual"),
+            attribute.selected(model.sort_order == ManualOrder),
+          ],
+          "Manual order",
+        ),
+        html.option(
+          [
+            attribute.value("due"),
+            attribute.selected(model.sort_order == DueOrder),
+          ],
+          "Due date",
+        ),
+        html.option(
+          [
+            attribute.value("priority"),
+            attribute.selected(model.sort_order == PriorityOrder),
+          ],
+          "Priority",
+        ),
+      ]),
+    ]),
+  ])
+}
+
+fn task_matches(model: Model, task: Todo) -> Bool {
+  let in_project = case model.selected_project {
+    None -> True
+    Some(id) -> task.project_id == id
+  }
+  let matches_status = case model.status_filter {
+    AllTasks -> True
+    ActiveTasks -> !task.done
+    CompletedTasks -> task.done
+  }
+  let query = string.lowercase(string.trim(model.search))
+  let matches_search =
+    query == ""
+    || string.contains(string.lowercase(task.title), query)
+    || string.contains(string.lowercase(task.notes), query)
+  in_project && matches_status && matches_search
+}
+
+fn compare_due(a: Todo, b: Todo) -> order.Order {
+  case a.due, b.due {
+    Some(x), Some(y) -> string.compare(x, y)
+    Some(_), None -> Lt
+    None, Some(_) -> Gt
+    None, None -> Eq
+  }
+}
+
+fn priority_rank(priority: Priority) -> Int {
+  case priority {
+    High -> 0
+    Medium -> 1
+    Low -> 2
+  }
+}
+
+fn sorted_entries(
+  entries: List(#(Todo, Bool)),
+  compare: fn(#(Todo, Bool), #(Todo, Bool)) -> order.Order,
+) -> List(#(Todo, Bool)) {
+  entries
+  |> list.index_map(fn(entry, index) { #(index, entry) })
+  |> list.sort(fn(a, b) {
+    case compare(a.1, b.1) {
+      Eq -> int.compare(a.0, b.0)
+      other -> other
+    }
+  })
+  |> list.map(fn(pair) { pair.1 })
+}
+
+/// The live todos with any still-animating deleted ones spliced back in where they were, each flagged with whether it is leaving, then filtered by project, search, and status, then sorted if a non-manual order is selected.
 fn displayed_todos(model: Model) -> List(#(Todo, Bool)) {
   let live = list.map(model.todos, fn(task) { #(task, False) })
-  model.motion.leaving
-  |> list.sort(fn(a, b) { int.compare(a.0, b.0) })
-  |> list.fold(live, fn(acc, entry) {
-    let #(index, task) = entry
-    let #(before, after) = list.split(acc, index)
-    list.flatten([before, [#(task, True)], after])
-  })
+  let with_leaving =
+    model.motion.leaving
+    |> list.sort(fn(a, b) { int.compare(a.0, b.0) })
+    |> list.fold(live, fn(acc, entry) {
+      let #(index, task) = entry
+      let #(before, after) = list.split(acc, index)
+      list.flatten([before, [#(task, True)], after])
+    })
+  let filtered =
+    list.filter(with_leaving, fn(entry) { task_matches(model, entry.0) })
+  case model.sort_order {
+    ManualOrder -> filtered
+    DueOrder -> sorted_entries(filtered, fn(a, b) { compare_due(a.0, b.0) })
+    PriorityOrder ->
+      sorted_entries(filtered, fn(a, b) {
+        case
+          int.compare(priority_rank(a.0.priority), priority_rank(b.0.priority))
+        {
+          Eq -> compare_due(a.0, b.0)
+          other -> other
+        }
+      })
+  }
 }
 
 /// Each todo sits in a slot whose height, opacity and scale follow its spring. Height collapses through a one-row grid whose track goes from `0fr` to `1fr`, which animates the auto height without measuring the DOM. Opacity and height clamp to the 0-1 range; scale and lift use the raw position so the spring's overshoot reads as a small bounce.
@@ -246,7 +665,12 @@ fn view_slot(model: Model, task: Todo, leaving: Bool) -> Element(Message) {
     // The unpadded inner box is what the grid track squeezes; the card's own padding, border and margin couldn't shrink below their fixed size.
     [
       html.div([attribute.class("todo-slot__inner")], [
-        view_todo(model.busy || leaving, task, position(model.todos, task.id)),
+        view_todo(
+          model,
+          model.busy || leaving,
+          task,
+          project_position(model.todos, task),
+        ),
       ]),
     ],
   )
@@ -347,6 +771,11 @@ fn position(todos: List(Todo), id: Int) -> Option(#(Int, Int)) {
   |> option.from_result
 }
 
+/// A todo's index within its own project and how many todos that project has, which is the index the move endpoint expects.
+fn project_position(todos: List(Todo), task: Todo) -> Option(#(Int, Int)) {
+  position(shared.todos_in_project(todos, task.project_id), task.id)
+}
+
 /// Up/down buttons: the reordering path for browsers without JavaScript. Each is a submit button whose own name/value supplies the target index, so one form serves both directions. The page's inline `js` class hides them (and shows the drag handle instead) before first paint whenever JavaScript runs.
 fn view_move_buttons(
   busy: Bool,
@@ -390,25 +819,139 @@ fn view_move_buttons(
   )
 }
 
+fn priority_class(priority: Priority) -> String {
+  case priority {
+    Low -> "todo--priority-low"
+    Medium -> "todo--priority-medium"
+    High -> "todo--priority-high"
+  }
+}
+
+fn is_overdue(task: Todo, today: String) -> Bool {
+  !task.done
+  && today != ""
+  && case task.due {
+    Some(due) -> string.compare(due, today) == Lt
+    None -> False
+  }
+}
+
+fn view_edit_form(busy: Bool, task: Todo) -> Element(Message) {
+  html.details([attribute.class("todo__edit")], [
+    html.summary([], [html.text("Edit")]),
+    html.form(
+      [
+        attribute.class("todo__edit-form"),
+        attribute.method("post"),
+        attribute.action("/todos/edit"),
+        event.on_submit(UserSubmittedEditForm),
+      ],
+      [
+        html.input([
+          attribute.type_("hidden"),
+          attribute.name("id"),
+          attribute.value(int.to_string(task.id)),
+        ]),
+        html.input([
+          attribute.type_("text"),
+          attribute.name("title"),
+          attribute.value(task.title),
+          attribute.aria_label("Title for “" <> task.title <> "”"),
+          attribute.disabled(busy),
+        ]),
+        html.textarea(
+          [
+            attribute.name("notes"),
+            attribute.rows(3),
+            attribute.placeholder("Notes (optional)"),
+            attribute.disabled(busy),
+          ],
+          task.notes,
+        ),
+        html.label([], [
+          html.text("Priority "),
+          html.select(
+            [attribute.name("priority"), attribute.disabled(busy)],
+            priority_options(task.priority),
+          ),
+        ]),
+        html.label([], [
+          html.text("Due "),
+          html.input([
+            attribute.type_("date"),
+            attribute.name("due"),
+            attribute.value(option.unwrap(task.due, "")),
+            attribute.disabled(busy),
+          ]),
+        ]),
+        html.button([attribute.type_("submit"), attribute.disabled(busy)], [
+          html.text("Save"),
+        ]),
+      ],
+    ),
+  ])
+}
+
 fn view_todo(
+  model: Model,
   busy: Bool,
   task: Todo,
   position: Option(#(Int, Int)),
 ) -> Element(Message) {
   let item_class = case task.done {
-    True -> "todo todo--done"
-    False -> "todo"
+    True -> "todo todo--done " <> priority_class(task.priority)
+    False -> "todo " <> priority_class(task.priority)
   }
   let toggle_label = case task.done {
     True -> "Undo"
     False -> "Done"
   }
+  let notes = case string.trim(task.notes) {
+    "" -> none()
+    text -> html.p([attribute.class("todo__notes")], [html.text(text)])
+  }
+  let due_badge = case task.due {
+    Some(due) ->
+      html.span(
+        [
+          attribute.class("todo__badge"),
+          attribute.classes([
+            #("todo__badge--overdue", is_overdue(task, model.today)),
+          ]),
+        ],
+        [
+          html.text(case is_overdue(task, model.today) {
+            True -> "Overdue " <> due
+            False -> "Due " <> due
+          }),
+        ],
+      )
+    None -> none()
+  }
+  let project_badge = case model.selected_project {
+    Some(_) -> none()
+    None ->
+      html.span([attribute.class("todo__badge")], [
+        html.text(project_name(model.projects, task.project_id)),
+      ])
+  }
 
   html.div([attribute.class(item_class)], [
     view_handle(busy, task),
     view_move_buttons(busy, task, position),
-    html.span([attribute.class("todo__title")], [
-      html.text(task.title),
+    html.div([attribute.class("todo__main")], [
+      html.span([attribute.class("todo__title")], [
+        html.text(task.title),
+      ]),
+      notes,
+      html.div([attribute.class("todo__meta")], [
+        html.span([attribute.class("todo__badge todo__badge--priority")], [
+          html.text(priority_label(task.priority) <> " priority"),
+        ]),
+        due_badge,
+        project_badge,
+      ]),
+      view_edit_form(busy, task),
     ]),
     html.div([attribute.class("todo__actions")], [
       html.form(
@@ -457,6 +1000,8 @@ fn view_todo(
 pub fn model_to_json(model: Model) -> Json {
   json.object([
     #("todos", json.array(model.todos, shared.todo_to_json)),
+    #("projects", json.array(model.projects, shared.project_to_json)),
+    #("today", json.string(model.today)),
     #("draft", json.string(model.draft)),
     #("busy", json.bool(model.busy)),
     #("error", json.nullable(model.error, json.string)),
@@ -465,8 +1010,25 @@ pub fn model_to_json(model: Model) -> Json {
 
 pub fn model_decoder() -> Decoder(Model) {
   use todos <- decode.field("todos", decode.list(shared.todo_decoder()))
+  use projects <- decode.field(
+    "projects",
+    decode.list(shared.project_decoder()),
+  )
+  use today <- decode.field("today", decode.string)
   use draft <- decode.field("draft", decode.string)
   use busy <- decode.field("busy", decode.bool)
   use error <- decode.field("error", decode.optional(decode.string))
-  decode.success(Model(todos:, draft:, busy:, error:, motion: no_motion()))
+  decode.success(Model(
+    todos:,
+    projects:,
+    today:,
+    draft:,
+    busy:,
+    error:,
+    selected_project: None,
+    search: "",
+    status_filter: AllTasks,
+    sort_order: ManualOrder,
+    motion: no_motion(),
+  ))
 }

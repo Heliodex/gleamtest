@@ -1,11 +1,14 @@
-//// Todos persisted in SQLite: a single process owns the only connection and everyone else asks it questions by message, so concurrent Mist handlers can't race each other (or the connection). Mutations write to the database file first, then reply with the whole list re-read from SQLite, so a restart loses nothing.
+//// Todos persisted in SQLite: a single process owns the only connection and everyone else asks it questions by message, so concurrent Mist handlers cannot race each other (or the connection). Mutations write to the database file first, then reply with the whole board re-read from SQLite, so a restart loses nothing.
 
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/list
+import gleam/option.{type Option, None}
 import gleam/string
-import shared.{type Todo, Todo}
+import shared.{
+  type Board, type Priority, type Project, type Todo, Board, Project, Todo,
+}
 import simplifile
 import sqlight.{type Connection}
 
@@ -16,11 +19,28 @@ pub opaque type Store {
 }
 
 type Message {
-  ListTodos(reply_to: Subject(List(Todo)))
-  AddTodo(title: String, reply_to: Subject(List(Todo)))
-  ToggleTodo(id: Int, reply_to: Subject(List(Todo)))
-  DeleteTodo(id: Int, reply_to: Subject(List(Todo)))
-  MoveTodo(id: Int, index: Int, reply_to: Subject(List(Todo)))
+  ListBoard(reply_to: Subject(Board))
+  AddProject(name: String, reply_to: Subject(Board))
+  DeleteProject(id: Int, reply_to: Subject(Board))
+  AddTodo(
+    title: String,
+    project_id: Int,
+    priority: Priority,
+    due: Option(String),
+    notes: String,
+    reply_to: Subject(Board),
+  )
+  EditTodo(
+    id: Int,
+    title: String,
+    notes: String,
+    priority: Priority,
+    due: Option(String),
+    reply_to: Subject(Board),
+  )
+  ToggleTodo(id: Int, reply_to: Subject(Board))
+  DeleteTodo(id: Int, reply_to: Subject(Board))
+  MoveTodo(id: Int, index: Int, reply_to: Subject(Board))
   Shutdown(reply_to: Subject(Nil))
 }
 
@@ -78,24 +98,28 @@ fn open_and_init(path: String) -> Connection {
   }
   exec(connection, "PRAGMA synchronous = FULL")
   exec(connection, "PRAGMA foreign_keys = ON")
-  exec(
-    connection,
-    "CREATE TABLE IF NOT EXISTS todos (
-       id INTEGER PRIMARY KEY AUTOINCREMENT,
-       title TEXT NOT NULL,
-       done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1)),
-       position INTEGER NOT NULL
-     )",
-  )
 
-  // Seed only a brand-new database (user_version 0), not one emptied by deleting every todo: those are different states and only the first should get the starter tasks. user_version doubles as the schema version for future migrations.
+  // The schema version is read before any table is created, so a version 1 file is recognised as version 1 and migrated, rather than being mistaken for a fresh database. Seeding happens only for a brand-new database (version 0), not for 1 emptied by deleting every todo: those are different states and only the first should get the starter tasks.
   case schema_version(connection) {
     0 -> {
-      insert_seed(connection, "Write the Gleam Tasks app", True, 0)
-      insert_seed(connection, "Ship it", False, 1)
-      exec(connection, "PRAGMA user_version = 1")
+      create_v2_schema(connection)
+      run(connection, "INSERT INTO projects (name) VALUES (?)", [
+        sqlight.text("Inbox"),
+      ])
+      insert_seed(
+        connection,
+        "Write the Gleam Tasks app",
+        "Projects, priorities, due dates and notes now survive restarts in SQLite.",
+        True,
+        shared.Medium,
+        None,
+        0,
+      )
+      insert_seed(connection, "Ship it", "", False, shared.High, None, 1)
+      exec(connection, "PRAGMA user_version = 2")
     }
-    1 -> Nil
+    1 -> migrate_v1_to_v2(connection)
+    2 -> create_v2_schema(connection)
     version ->
       panic as {
         "todo_store: unsupported schema version " <> int.to_string(version)
@@ -103,6 +127,77 @@ fn open_and_init(path: String) -> Connection {
   }
 
   connection
+}
+
+fn create_v2_schema(connection: Connection) -> Nil {
+  exec(
+    connection,
+    "CREATE TABLE IF NOT EXISTS projects (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       name TEXT NOT NULL
+     )",
+  )
+  exec(
+    connection,
+    "CREATE TABLE IF NOT EXISTS todos (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       title TEXT NOT NULL,
+       notes TEXT NOT NULL DEFAULT '',
+       done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1)),
+       priority INTEGER NOT NULL DEFAULT 1 CHECK (priority IN (0, 1, 2)),
+       due TEXT,
+       project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+       position INTEGER NOT NULL
+     )",
+  )
+  exec(
+    connection,
+    "CREATE INDEX IF NOT EXISTS todos_project_position
+       ON todos (project_id, position, id)",
+  )
+}
+
+/// Migrate a version 1 database in 1 transaction: existing tasks keep their ids, order, and completion state, and land in a new Inbox project with neutral defaults for the new fields.
+fn migrate_v1_to_v2(connection: Connection) -> Nil {
+  exec(connection, "BEGIN IMMEDIATE")
+  exec(
+    connection,
+    "CREATE TABLE IF NOT EXISTS projects (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       name TEXT NOT NULL
+     )",
+  )
+  run(connection, "INSERT INTO projects (id, name) VALUES (1, ?)", [
+    sqlight.text("Inbox"),
+  ])
+  // The table is rebuilt rather than altered, because SQLite refuses to add a REFERENCES column with a non-NULL default while foreign keys are on.
+  exec(
+    connection,
+    "CREATE TABLE todos_v2 (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       title TEXT NOT NULL,
+       notes TEXT NOT NULL DEFAULT '',
+       done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1)),
+       priority INTEGER NOT NULL DEFAULT 1 CHECK (priority IN (0, 1, 2)),
+       due TEXT,
+       project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+       position INTEGER NOT NULL
+     )",
+  )
+  exec(
+    connection,
+    "INSERT INTO todos_v2 (id, title, notes, done, priority, due, project_id, position)
+     SELECT id, title, '', done, 1, NULL, 1, position FROM todos",
+  )
+  exec(connection, "DROP TABLE todos")
+  exec(connection, "ALTER TABLE todos_v2 RENAME TO todos")
+  exec(
+    connection,
+    "CREATE INDEX IF NOT EXISTS todos_project_position
+       ON todos (project_id, position, id)",
+  )
+  exec(connection, "PRAGMA user_version = 2")
+  exec(connection, "COMMIT")
 }
 
 fn schema_version(connection: Connection) -> Int {
@@ -118,14 +213,25 @@ fn schema_version(connection: Connection) -> Int {
 fn insert_seed(
   connection: Connection,
   title: String,
+  notes: String,
   done: Bool,
+  priority: Priority,
+  due: Option(String),
   position: Int,
 ) -> Nil {
-  run(connection, "INSERT INTO todos (title, done, position) VALUES (?, ?, ?)", [
-    sqlight.text(title),
-    sqlight.bool(done),
-    sqlight.int(position),
-  ])
+  run(
+    connection,
+    "INSERT INTO todos (title, notes, done, priority, due, project_id, position)
+     VALUES (?, ?, ?, ?, ?, 1, ?)",
+    [
+      sqlight.text(title),
+      sqlight.text(notes),
+      sqlight.bool(done),
+      sqlight.int(shared.priority_to_int(priority)),
+      sqlight.nullable(sqlight.text, due),
+      sqlight.int(position),
+    ],
+  )
 }
 
 fn parent_dir(path: String) -> String {
@@ -156,16 +262,46 @@ fn run(
   Nil
 }
 
+fn list_projects(connection: Connection) -> List(Project) {
+  let project_decoder = {
+    use id <- decode.field(0, decode.int)
+    use name <- decode.field(1, decode.string)
+    decode.success(Project(id:, name:))
+  }
+  let assert Ok(projects) =
+    sqlight.query(
+      "SELECT id, name FROM projects ORDER BY id",
+      on: connection,
+      with: [],
+      expecting: project_decoder,
+    )
+    as "todo_store: could not list projects"
+  projects
+}
+
 fn list_all(connection: Connection) -> List(Todo) {
   let todo_decoder = {
     use id <- decode.field(0, decode.int)
     use title <- decode.field(1, decode.string)
-    use done <- decode.field(2, sqlight.decode_bool())
-    decode.success(Todo(id:, title:, done:))
+    use notes <- decode.field(2, decode.string)
+    use done <- decode.field(3, sqlight.decode_bool())
+    use priority <- decode.field(4, decode.int)
+    use due <- decode.field(5, decode.optional(decode.string))
+    use project_id <- decode.field(6, decode.int)
+    decode.success(Todo(
+      id:,
+      title:,
+      notes:,
+      done:,
+      priority: shared.priority_from_int(priority),
+      due: shared.valid_due(due),
+      project_id:,
+    ))
   }
   let assert Ok(todos) =
     sqlight.query(
-      "SELECT id, title, done FROM todos ORDER BY position, id",
+      "SELECT id, title, notes, done, priority, due, project_id
+       FROM todos ORDER BY project_id, position, id",
       on: connection,
       with: [],
       expecting: todo_decoder,
@@ -174,59 +310,153 @@ fn list_all(connection: Connection) -> List(Todo) {
   todos
 }
 
+fn board(connection: Connection) -> Board {
+  Board(todos: list_all(connection), projects: list_projects(connection))
+}
+
+/// Resolve the requested project, falling back to the first project when the request names a project that no longer exists, because a stale form must not crash the store with a foreign-key failure.
+fn resolve_project(connection: Connection, requested: Int) -> Int {
+  let projects = list_projects(connection)
+  case list.any(projects, fn(project) { project.id == requested }) {
+    True -> requested
+    False -> list.first(projects) |> fn(r) { result_to_id(r) }
+  }
+}
+
+fn result_to_id(result: Result(Project, Nil)) -> Int {
+  case result {
+    Ok(project) -> project.id
+    Error(_) -> -1
+  }
+}
+
 fn loop(subject: Subject(Message), state: State) -> Nil {
   let connection = state.connection
   case process.receive_forever(subject) {
-    ListTodos(reply_to) -> {
-      process.send(reply_to, list_all(connection))
+    ListBoard(reply_to) -> {
+      process.send(reply_to, board(connection))
       loop(subject, state)
     }
 
-    AddTodo(title, reply_to) ->
-      case string.trim(title) {
+    AddProject(name, reply_to) ->
+      case string.trim(name) {
         "" -> {
-          process.send(reply_to, list_all(connection))
+          process.send(reply_to, board(connection))
           loop(subject, state)
         }
         trimmed -> {
-          run(
-            connection,
-            "INSERT INTO todos (title, done, position)
-             SELECT ?, ?, COALESCE((SELECT MAX(position) FROM todos), -1) + 1",
-            [sqlight.text(trimmed), sqlight.bool(False)],
-          )
-          process.send(reply_to, list_all(connection))
+          run(connection, "INSERT INTO projects (name) VALUES (?)", [
+            sqlight.text(trimmed),
+          ])
+          process.send(reply_to, board(connection))
           loop(subject, state)
         }
       }
+
+    DeleteProject(id, reply_to) -> {
+      // The final project is never deleted, so a board always has somewhere for new tasks to go. The cascade removes its tasks.
+      case list.length(list_projects(connection)) > 1 {
+        True ->
+          run(connection, "DELETE FROM projects WHERE id = ?", [
+            sqlight.int(id),
+          ])
+        False -> Nil
+      }
+      process.send(reply_to, board(connection))
+      loop(subject, state)
+    }
+
+    AddTodo(title, project_id, priority, due, notes, reply_to) ->
+      case string.trim(title) {
+        "" -> {
+          process.send(reply_to, board(connection))
+          loop(subject, state)
+        }
+        trimmed -> {
+          let project = resolve_project(connection, project_id)
+          run(
+            connection,
+            "INSERT INTO todos (title, notes, done, priority, due, project_id, position)
+             SELECT ?, ?, ?, ?, ?, ?,
+                    COALESCE((SELECT MAX(position) FROM todos WHERE project_id = ?), -1) + 1",
+            [
+              sqlight.text(trimmed),
+              sqlight.text(string.trim(notes)),
+              sqlight.bool(False),
+              sqlight.int(shared.priority_to_int(priority)),
+              sqlight.nullable(sqlight.text, shared.valid_due(due)),
+              sqlight.int(project),
+              sqlight.int(project),
+            ],
+          )
+          process.send(reply_to, board(connection))
+          loop(subject, state)
+        }
+      }
+
+    EditTodo(id, title, notes, priority, due, reply_to) -> {
+      let current =
+        list_all(connection)
+        |> list.find(fn(task) { task.id == id })
+      case current {
+        Error(_) -> Nil
+        Ok(task) -> {
+          let effective_title = case string.trim(title) {
+            "" -> task.title
+            trimmed -> trimmed
+          }
+          run(
+            connection,
+            "UPDATE todos SET title = ?, notes = ?, priority = ?, due = ?
+             WHERE id = ?",
+            [
+              sqlight.text(effective_title),
+              sqlight.text(string.trim(notes)),
+              sqlight.int(shared.priority_to_int(priority)),
+              sqlight.nullable(sqlight.text, shared.valid_due(due)),
+              sqlight.int(id),
+            ],
+          )
+        }
+      }
+      process.send(reply_to, board(connection))
+      loop(subject, state)
+    }
 
     ToggleTodo(id, reply_to) -> {
       run(connection, "UPDATE todos SET done = 1 - done WHERE id = ?", [
         sqlight.int(id),
       ])
-      process.send(reply_to, list_all(connection))
+      process.send(reply_to, board(connection))
       loop(subject, state)
     }
 
     DeleteTodo(id, reply_to) -> {
       run(connection, "DELETE FROM todos WHERE id = ?", [sqlight.int(id)])
-      process.send(reply_to, list_all(connection))
+      process.send(reply_to, board(connection))
       loop(subject, state)
     }
 
     MoveTodo(id, index, reply_to) -> {
-      // Reuse the pure, shared reorder, then renumber positions to match it – all in one transaction so an interruption can't leave the stored order half-moved.
-      let reordered = shared.move_todo(list_all(connection), id, index)
-      exec(connection, "BEGIN IMMEDIATE")
-      let _ =
-        list.index_map(reordered, fn(task, position) {
-          run(connection, "UPDATE todos SET position = ? WHERE id = ?", [
-            sqlight.int(position),
-            sqlight.int(task.id),
-          ])
-        })
-      exec(connection, "COMMIT")
-      process.send(reply_to, list_all(connection))
+      // Reuse the pure, shared reorder on the task's project siblings, then renumber positions to match it – all in 1 transaction so an interruption cannot leave the stored order half-moved.
+      let all = list_all(connection)
+      case list.find(all, fn(task) { task.id == id }) {
+        Error(_) -> Nil
+        Ok(task) -> {
+          let siblings = shared.todos_in_project(all, task.project_id)
+          let reordered = shared.move_todo(siblings, id, index)
+          exec(connection, "BEGIN IMMEDIATE")
+          let _ =
+            list.index_map(reordered, fn(item, position) {
+              run(connection, "UPDATE todos SET position = ? WHERE id = ?", [
+                sqlight.int(position),
+                sqlight.int(item.id),
+              ])
+            })
+          exec(connection, "COMMIT")
+        }
+      }
+      process.send(reply_to, board(connection))
       loop(subject, state)
     }
 
@@ -245,22 +475,52 @@ fn call(store: Store, make_message: fn(Subject(a)) -> Message) -> a {
   value
 }
 
-pub fn list_todos(store: Store) -> List(Todo) {
-  call(store, ListTodos)
+pub fn snapshot(store: Store) -> Board {
+  call(store, ListBoard)
 }
 
-pub fn add_todo(store: Store, title: String) -> List(Todo) {
-  call(store, fn(reply_to) { AddTodo(title:, reply_to:) })
+pub fn add_project(store: Store, name: String) -> Board {
+  call(store, fn(reply_to) { AddProject(name:, reply_to:) })
 }
 
-pub fn toggle_todo(store: Store, id: Int) -> List(Todo) {
+pub fn delete_project(store: Store, id: Int) -> Board {
+  call(store, fn(reply_to) { DeleteProject(id:, reply_to:) })
+}
+
+pub fn add_todo(
+  store: Store,
+  title: String,
+  project_id: Int,
+  priority: Priority,
+  due: Option(String),
+  notes: String,
+) -> Board {
+  call(store, fn(reply_to) {
+    AddTodo(title:, project_id:, priority:, due:, notes:, reply_to:)
+  })
+}
+
+pub fn edit_todo(
+  store: Store,
+  id: Int,
+  title: String,
+  notes: String,
+  priority: Priority,
+  due: Option(String),
+) -> Board {
+  call(store, fn(reply_to) {
+    EditTodo(id:, title:, notes:, priority:, due:, reply_to:)
+  })
+}
+
+pub fn toggle_todo(store: Store, id: Int) -> Board {
   call(store, fn(reply_to) { ToggleTodo(id:, reply_to:) })
 }
 
-pub fn move_todo(store: Store, id: Int, index: Int) -> List(Todo) {
+pub fn move_todo(store: Store, id: Int, index: Int) -> Board {
   call(store, fn(reply_to) { MoveTodo(id:, index:, reply_to:) })
 }
 
-pub fn delete_todo(store: Store, id: Int) -> List(Todo) {
+pub fn delete_todo(store: Store, id: Int) -> Board {
   call(store, fn(reply_to) { DeleteTodo(id:, reply_to:) })
 }

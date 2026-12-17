@@ -10,6 +10,8 @@
 	--accent-strong: #5b91ff;
 	--danger: #ff6b7a;
 	--danger-soft: rgb(255 107 122 / 12%);
+	--warn: #f5b84c;
+	--warn-soft: rgb(245 184 76 / 12%);
 	--radius: 0.75rem;
 	--radius-lg: 1.1rem;
 }
@@ -36,7 +38,10 @@ body {
 }
 
 .app {
-	width: min(100%, 38rem);
+	display: flex;
+	flex-direction: column;
+	gap: 1.25rem;
+	width: min(100%, 52rem);
 	padding: clamp(1.25rem, 4vw, 2.25rem);
 	background: var(--surface);
 	border: 1px solid var(--border);
@@ -47,7 +52,7 @@ body {
 }
 
 .app h1 {
-	margin: 0 0 1.25rem;
+	margin: 0;
 	font-size: clamp(1.6rem, 4vw, 2rem);
 	font-weight: 700;
 	letter-spacing: -0.02em;
@@ -58,7 +63,6 @@ body {
 }
 
 .error {
-	margin: 0 0 1rem;
 	padding: 0.65rem 0.85rem;
 	border: 1px solid rgb(255 107 122 / 35%);
 	border-radius: var(--radius);
@@ -67,7 +71,10 @@ body {
 	font-size: 0.925rem;
 }
 
-input[type="text"] {
+input[type="text"],
+input[type="date"],
+select,
+textarea {
 	flex: 1;
 	min-width: 0;
 	padding: 0.7rem 0.9rem;
@@ -81,11 +88,18 @@ input[type="text"] {
 		box-shadow 120ms ease;
 }
 
-input[type="text"]::placeholder {
+textarea {
+	resize: vertical;
+}
+
+input::placeholder,
+textarea::placeholder {
 	color: var(--muted);
 }
 
-input[type="text"]:focus-visible {
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
 	outline: none;
 	border-color: var(--accent);
 	box-shadow: 0 0 0 3px rgb(122 167 255 / 22%);
@@ -128,20 +142,109 @@ button:disabled {
 @scope (.add-form) {
 	:scope {
 		display: flex;
+		flex-direction: column;
 		gap: 0.6rem;
-		margin-bottom: 1.25rem;
 	}
 
-	button {
+	.add-form__row {
+		display: flex;
+		gap: 0.6rem;
+	}
+
+	.add-form__row button {
 		border-color: transparent;
 		background: linear-gradient(135deg, var(--accent), var(--accent-strong));
 		color: #0a1020;
 	}
 
-	button:hover:not(:disabled) {
+	.add-form__row button:hover:not(:disabled) {
 		border-color: transparent;
 		background: linear-gradient(135deg, #93b8ff, var(--accent-strong));
 	}
+
+	.add-form__options {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+		gap: 0.6rem;
+	}
+
+	.add-form__options label:last-child {
+		grid-column: 1 / -1;
+	}
+
+	.add-form__options label,
+	.todo__edit-form label {
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
+		color: var(--muted);
+		font-size: 0.85rem;
+		font-weight: 600;
+	}
+}
+
+.projects {
+	display: flex;
+	flex-direction: column;
+	gap: 0.6rem;
+}
+
+.project-tabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+
+.project-tab {
+	border-radius: 999px;
+	padding: 0.45rem 0.9rem;
+}
+
+.project-tab--selected {
+	border-color: var(--accent);
+	background: rgb(122 167 255 / 16%);
+	color: var(--accent);
+}
+
+.project-add {
+	display: flex;
+	gap: 0.6rem;
+}
+
+.project-delete__button {
+	border-color: rgb(255 107 122 / 35%);
+	background: var(--danger-soft);
+	color: var(--danger);
+}
+
+.controls {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.75rem;
+}
+
+.controls__search {
+	flex: 1 1 14rem;
+}
+
+.controls__field {
+	display: flex;
+	align-items: center;
+	gap: 0.4rem;
+	color: var(--muted);
+	font-size: 0.9rem;
+	font-weight: 600;
+}
+
+.reorder-hint {
+	display: none;
+	color: var(--muted);
+	font-size: 0.9rem;
+}
+
+:root.js .reorder-hint {
+	display: block;
 }
 
 .todo-list {
@@ -191,8 +294,12 @@ button:disabled {
 /* While dragging, nothing else should react to the pointer passing over it, and text mustn't get selected. */
 .is-dragging,
 .is-dragging * {
-	cursor: grabbing !important;
+	cursor: grabbing;
 	user-select: none;
+}
+
+.is-dragging .todo__handle {
+	cursor: grabbing;
 }
 
 .is-dragging .todo-slot:not(.todo-slot--dragging) {
@@ -216,9 +323,82 @@ button:disabled {
 	border-color: #36435c;
 }
 
+.todo--priority-high {
+	border-left: 3px solid var(--danger);
+}
+
+.todo--priority-medium {
+	border-left: 3px solid var(--warn);
+}
+
+.todo--priority-low {
+	border-left: 3px solid var(--muted);
+}
+
+.todo__main {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 0.35rem;
+}
+
+.todo__notes {
+	color: var(--muted);
+	font-size: 0.9rem;
+	overflow-wrap: anywhere;
+}
+
+.todo__meta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.4rem;
+}
+
+.todo__badge {
+	padding: 0.1rem 0.55rem;
+	border: 1px solid var(--border);
+	border-radius: 999px;
+	background: var(--surface);
+	color: var(--muted);
+	font-size: 0.75rem;
+	font-weight: 600;
+}
+
+.todo--priority-high .todo__badge--priority {
+	border-color: rgb(255 107 122 / 40%);
+	background: var(--danger-soft);
+	color: var(--danger);
+}
+
+.todo--priority-medium .todo__badge--priority {
+	border-color: rgb(245 184 76 / 40%);
+	background: var(--warn-soft);
+	color: var(--warn);
+}
+
+.todo__badge--overdue {
+	border-color: rgb(255 107 122 / 40%);
+	background: var(--danger-soft);
+	color: var(--danger);
+}
+
+.todo__edit summary {
+	cursor: pointer;
+	color: var(--muted);
+	font-size: 0.85rem;
+	font-weight: 600;
+}
+
+.todo__edit-form {
+	display: flex;
+	flex-direction: column;
+	gap: 0.5rem;
+	padding-top: 0.6rem;
+}
+
 @scope (.todo) {
 	.todo__title {
-		flex: 1;
 		min-width: 0;
 		overflow-wrap: anywhere;
 		text-decoration: line-through transparent;
@@ -293,9 +473,21 @@ button:disabled {
 	}
 }
 
-/* Exactly one reorder control shows: the drag handle with JavaScript, the up/down form without. */
+/* Exactly one reorder control shows: the drag handle with JavaScript in a single project with manual order, the up/down form otherwise. */
 :root:not(.js) .todo__handle,
+:root.js .app:not(.has-project) .todo__handle,
+:root.js .app.is-filtered .todo__handle,
+:root.js .app.is-sorted .todo__handle,
 :root.js .todo__move {
+	display: none;
+}
+
+:root.js .app:not(.has-project) .todo__move,
+:root.js .app.is-filtered .todo__move {
+	display: flex;
+}
+
+:root.js .app.is-sorted .todo__move {
 	display: none;
 }
 
@@ -335,7 +527,6 @@ button:disabled {
 }
 
 .empty {
-	margin: 0;
 	padding: 2rem 1rem;
 	border: 1px dashed var(--border);
 	border-radius: var(--radius);
