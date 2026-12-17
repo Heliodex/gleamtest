@@ -82,7 +82,7 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 ## 12. Animation is driven by the wall clock
 
 - **Status:** open
-- **Evidence:** The spring loop is advanced by `requestAnimationFrame` timestamps in **client/src/client.gleam**, and a background tab received no frames during automated testing, so measured geometry was distorted mid-animation.
+- **Evidence:** The spring loop is advanced by `requestAnimationFrame` timestamps in **client/src/client.gleam**, and a background tab received no frames during automated testing, so measured geometry was distorted mid-animation. During the revamp, deleted project tasks likewise remained in the DOM until a reload completed the exit animation, and intermediate snapshots showed stale lists after rapid select changes.
 - **Impact:** Drag behaviour in a background tab cannot be reproduced reliably, and the animation code can only be unit tested through the pure `step` function.
 - **Suggested fix:** The frame source should be injectable, so tests can step the animation deterministically.
 
@@ -103,6 +103,41 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 ## 15. The stylesheet relies on margins for spacing
 
 - **Status:** open
-- **Evidence:** Margin declarations were counted in 14 places in **client/static/styles.css**, including the slot spacing that the drag measurement depends on.
+- **Evidence:** Margin declarations were counted in 11 places in **client/static/styles.css** after the revamp, including the slot spacing that the drag measurement depends on. The revamp removed the `!important` cursor rule during dragging, which was replaced by a more specific selector.
 - **Impact:** The stylesheet conflicts with the preference for padding and gaps, and spacing changes require care around the slot height calculation.
 - **Suggested fix:** Spacing should be moved to padding on the slot inner box, or to the list gap, with the measurement code adjusted accordingly.
+
+## 16. Lustre option and textarea contents are plain strings
+
+- **Status:** open, minor
+- **Evidence:** `html.option` and `html.textarea` take a plain string as content, unlike `html.button` and `html.span`, which take element lists. Several type errors were produced while the add and edit forms were written.
+- **Impact:** Form code is written differently from the rest of the view, and the compiler errors do not state the expected content type clearly.
+- **Suggested fix:** The content types should be aligned, or the documentation should state the string form prominently for these 2 elements.
+
+## 17. SQLite refuses a REFERENCES column with a non-null default while foreign keys are on
+
+- **Status:** worked around in this repository
+- **Evidence:** The version 1 to version 2 migration in **server/src/todo_store.gleam** first attempted `ALTER TABLE ... ADD COLUMN ... REFERENCES ... DEFAULT 1`, and the bundled SQLite rejected the statement. The migration was rewritten to rebuild the table and copy the rows instead.
+- **Impact:** The obvious migration path is unavailable, and the rebuild path must be discovered by trial.
+- **Suggested fix:** The sqlight documentation should include a migration example that uses the table rebuild pattern, with the foreign key pragma state made explicit.
+
+## 18. Shared date validation has no ecosystem shortcut in current use
+
+- **Status:** open
+- **Evidence:** Due-date validation lives in **shared/src/shared.gleam**, and the `gleam_time` package was added only to the server. A hand-written leap-year check was therefore required, and the first version used quotient parity in place of divisibility, so 2028-02-29 was wrongly rejected until tests caught the error.
+- **Impact:** Calendar logic may be reimplemented incorrectly wherever a shared date is validated.
+- **Suggested fix:** The shared packages should depend on the ecosystem date package, or the standard library should provide date validation.
+
+## 19. Guards cannot call functions
+
+- **Status:** open, minor
+- **Evidence:** A default-project helper in **shared/src/page.gleam** required a membership test, and the guard form was rejected because guards cannot call functions. The helper had to be restructured with a nested case expression.
+- **Impact:** Common lookup conditions in guards require extra nesting, which makes small helpers harder to read.
+- **Suggested fix:** The language documentation should show the nested-case pattern for lookup guards, or pure function calls should be permitted in guards.
+
+## 20. Type and constructor imports with the same name are awkward
+
+- **Status:** open, minor
+- **Evidence:** Test helpers in **shared/test/shared_test.gleam** and **server/test/server_test.gleam** needed both the `Todo` type and the `Todo` constructor, and the alias form was needed for the type in 1 case, while listing both forms was needed in the other.
+- **Impact:** Import lists are longer and less obvious, and the compiler error does not suggest the remedy.
+- **Suggested fix:** The Gleam tour should document the dual import explicitly, with an example for the common record type and constructor pairing.
