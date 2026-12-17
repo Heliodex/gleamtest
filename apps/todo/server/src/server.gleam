@@ -1,75 +1,27 @@
-import gleam/bit_array
-import gleam/bytes_tree
 import gleam/erlang/process
-import gleam/http.{Post}
 import gleam/http/request.{type Request}
-import gleam/http/response.{Response}
 import gleam/int
 import gleam/io
-import gleam/json
-import gleam/list
 import gleam/result
 import gleam/string
 import gleam/time/calendar
 import gleam/time/timestamp
-import gleam/uri
-import lustre/attribute
-import lustre/element
-import lustre/element/html
 import mist.{type Connection}
 import page
 import rpc_server
 import shared
-import simplifile
+import ssr_shell
 import todo_store.{type Store}
 
-fn string_response(status, body, headers) {
-  Response(
-    status: status,
-    body: mist.Bytes(bytes_tree.from_string(body)),
-    headers: headers,
-  )
-}
-
-fn loadfile(filename, headers) {
-  let file = simplifile.read(filename)
-
-  case file {
-    Ok(content) -> string_response(200, content, headers)
-    Error(_) ->
-      string_response(404, "File " <> filename <> " not found", headers)
-  }
-}
-
-/// The page, server-rendered with Lustre: the given model is rendered into `#app` (so the page has content before – or without – any JavaScript) along with the model as JSON for the client to hydrate from, plus the module script that starts it.
+/// The app page shell: the generic `ssr_shell` document with this app's title, stylesheet, client module, model codec, and view.
 fn page_shell(model: page.Model) -> String {
-  let document =
-    html.html([attribute.lang("en-GB")], [
-      html.head([], [
-        html.title([], "Gleam Tasks"),
-        html.meta([
-          attribute.name("viewport"),
-          attribute.content("width=device-width, initial-scale=1"),
-        ]),
-        html.link([
-          attribute.rel("stylesheet"),
-          attribute.href("/styles.css"),
-        ]),
-        // Runs before first paint, so JavaScript browsers never flash the no-JS up/down buttons; CSS keys off this class to show the drag handle instead.
-        html.script([], "document.documentElement.classList.add(\"js\")"),
-        html.script(
-          [attribute.type_("application/json"), attribute.id("model")],
-          json.to_string(page.model_to_json(model)),
-        ),
-        html.script(
-          [attribute.type_("module")],
-          "import { main } from \"/client/client.mjs\"\n\nmain()",
-        ),
-      ]),
-      html.body([], [html.div([attribute.id("app")], [page.view(model)])]),
-    ])
-
-  element.to_document_string(document)
+  ssr_shell.page_shell(
+    "Gleam Tasks",
+    "/styles.css",
+    "/client/client.mjs",
+    page.model_to_json(model),
+    page.view(model),
+  )
 }
 
 /// The current UTC date in `YYYY-MM-DD` form, so the shared view can mark overdue tasks without either target needing a clock.
@@ -96,34 +48,12 @@ fn handle_todo_form(
   today: String,
   action: fn(List(#(String, String))) -> Result(shared.Board, String),
 ) {
-  case req.method {
-    Post ->
-      case mist.read_body(req, 1_000_000) {
-        Error(_) -> string_response(400, "Failed to read request body", [])
-        Ok(req) ->
-          case bit_array.to_string(req.body) {
-            Error(_) ->
-              string_response(400, "Request body is not valid UTF-8", [])
-            Ok(body) -> {
-              let fields = case uri.parse_query(body) {
-                Ok(fields) -> fields
-                Error(_) -> []
-              }
-              case action(fields) {
-                Ok(board) -> {
-                  let model = page.model_with_board(board, today)
-                  string_response(200, page_shell(model), [
-                    #("Content-Type", "text/html"),
-                  ])
-                }
-                Error(message) ->
-                  string_response(500, "Failed to save: " <> message, [])
-              }
-            }
-          }
-      }
-    _ -> string_response(405, "Method not allowed", [])
-  }
+  ssr_shell.handle_form(req, fn(fields) {
+    case action(fields) {
+      Ok(board) -> Ok(page_shell(page.model_with_board(board, today)))
+      Error(message) -> Error("Failed to save: " <> message)
+    }
+  })
 }
 
 fn handle_request(
@@ -136,11 +66,17 @@ fn handle_request(
     "/" ->
       case todo_store.snapshot(store) {
         Ok(board) ->
-          string_response(200, page_shell(page.model_with_board(board, today)), [
-            #("Content-Type", "text/html"),
-          ])
+          ssr_shell.string_response(
+            200,
+            page_shell(page.model_with_board(board, today)),
+            [#("Content-Type", "text/html")],
+          )
         Error(message) ->
-          string_response(500, "Failed to load board: " <> message, [])
+          ssr_shell.string_response(
+            500,
+            "Failed to load board: " <> message,
+            [],
+          )
       }
 
     "/todos/add" ->
@@ -211,7 +147,7 @@ fn handle_request(
       })
 
     "/styles.css" ->
-      loadfile("../client/static/styles.css", [
+      ssr_shell.load_file("../client/static/styles.css", [
         #("Content-Type", "text/css; charset=utf-8"),
       ])
 
@@ -219,20 +155,7 @@ fn handle_request(
       case rpc_server.dispatch(routes, req) {
         Ok(response) -> response
         Error(Nil) ->
-          case string.ends_with(req.path, ".mjs") {
-            True ->
-              // Requested paths with a parent-directory segment are rejected, so the build directory cannot be escaped.
-              case
-                list.any(string.split(req.path, "/"), fn(part) { part == ".." })
-              {
-                True -> string_response(404, "Not found", [])
-                False ->
-                  loadfile("../client/build/dev/javascript/" <> req.path, [
-                    #("Content-Type", "application/javascript"),
-                  ])
-              }
-            _ -> string_response(404, "Not found", [])
-          }
+          ssr_shell.serve_module(req, "../client/build/dev/javascript/")
       }
   }
 }

@@ -31,6 +31,7 @@ packages = [
   { name = "shared", version = "1.0.0", build_tools = ["gleam"], requirements = ["gleam_json", "gleam_stdlib", "gleam_time", "lustre", "remote", "springs"], source = "local", path = "../shared" },
   { name = "simplifile", version = "2.4.0", build_tools = ["gleam"], requirements = ["filepath", "gleam_stdlib"], otp_app = "simplifile", source = "hex", outer_checksum = "7C18AFA4FED0B4CE1FA5B0B4BAC1FA1744427054EA993565F6F3F82E5453170D" },
   { name = "springs", version = "0.1.0", build_tools = ["gleam"], requirements = ["gleam_stdlib"], source = "local", path = "../../../packages/springs" },
+  { name = "ssr_shell", version = "0.1.0", build_tools = ["gleam"], requirements = ["gleam_http", "gleam_json", "gleam_stdlib", "lustre", "mist", "simplifile"], source = "local", path = "../../../packages/ssr_shell" },
 ]
 
 [requirements]
@@ -46,3 +47,4 @@ mist = { version = ">= 6.0.3 and < 7.0.0" }
 remote_server = { path = "../../../packages/remote_server" }
 shared = { path = "../shared" }
 simplifile = { version = ">= 2.4.0 and < 3.0.0" }
+ssr_shell = { path = "../../../packages/ssr_shell" }

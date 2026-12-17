@@ -25,7 +25,7 @@ The app lives in **apps/todo/**, with 1 directory per package, so further apps c
 - **apps/todo/server/** contains the Mist server, the RPC dispatch, and the SQLite store in **apps/todo/server/src/todo_store.gleam**.
 - **apps/todo/server/data/todos.db** is the runtime database. It is created on first run and is not committed.
 - **apps/todo/scripts/** contains the development tooling, including the comment checker.
-- **packages/** contains helper packages shared by apps: `remote` (typed remote functions and codecs), `remote_client` (fetch invocation), `remote_server` (Mist dispatch), and `springs` (the damped spring).
+- **packages/** contains helper packages shared by apps: `remote` (typed remote functions and codecs), `remote_client` (fetch invocation), `remote_server` (Mist dispatch), `springs` (the damped spring), and `ssr_shell` (the server-rendered page shell, static serving, and the no-JavaScript form handler).
 
 ## Test
 

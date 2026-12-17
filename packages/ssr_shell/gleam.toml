@@ -1,0 +1,11 @@
+name = "ssr_shell"
+version = "0.1.0"
+description = "Server-rendered page shell, static file serving, and the no-JavaScript form handler for Gleam apps"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.3 and < 2.0.0"
+gleam_http = ">= 4.3.0 and < 5.0.0"
+gleam_json = ">= 3.0.0 and < 4.0.0"
+lustre = ">= 5.8.0 and < 6.0.0"
+mist = ">= 6.0.3 and < 7.0.0"
+simplifile = ">= 2.4.0 and < 3.0.0"
