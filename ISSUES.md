@@ -5,7 +5,7 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 ## 1. Plinth has no pointer coordinate bindings
 
 - **Status:** worked around in this repository
-- **Evidence:** A drag implementation required window-level `pointermove` coordinates, `pointerup` notification, and the computed `translateY` value of each slot. Plinth 0.11 exposes a generic event type, yet no accessor for `clientY` or `buttons` is provided, and no computed-style binding is provided.
+- **Evidence:** A drag implementation required window-level `pointermove` coordinates, `pointerup` notification, and the computed `translateY` value of each slot. Plinth 0.11 exposes a generic event type, yet no accessor for `clientY` or `buttons` is provided, and no computed-style binding is provided. A local alternative was also investigated and rejected: Gleam stdlib exposes no generic wrapper that turns an arbitrary JavaScript event into a `Dynamic`, in either locked stdlib version, so coordinates cannot be decoded from a Plinth listener in pure Gleam.
 - **Impact:** Hand-written JavaScript was required until root-level Lustre handlers and model-held shift values were adopted instead.
 - **Suggested fix:** Plinth should gain a typed pointer event module, and a computed-style binding should be added.
 
@@ -116,7 +116,7 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 
 ## 17. SQLite refuses a REFERENCES column with a non-null default while foreign keys are on
 
-- **Status:** worked around in this repository
+- **Status:** worked around and documented in this repository
 - **Evidence:** The version 1 to version 2 migration in **server/src/todo_store.gleam** first attempted `ALTER TABLE ... ADD COLUMN ... REFERENCES ... DEFAULT 1`, and the bundled SQLite rejected the statement. The migration was rewritten to rebuild the table and copy the rows instead.
 - **Impact:** The obvious migration path is unavailable, and the rebuild path must be discovered by trial.
 - **Suggested fix:** The sqlight documentation should include a migration example that uses the table rebuild pattern, with the foreign key pragma state made explicit.
@@ -130,7 +130,7 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 
 ## 21. Updating one transitive dependency updates every dependency
 
-- **Status:** open
+- **Status:** worked around in this repository; upstream resolver behaviour still open
 - **Evidence:** Adding `gleam_time` to **shared/gleam.toml** required a lock entry in **client/manifest.toml**, yet `gleam update gleam_time` refused because the package was not a direct dependency, and `gleam update` updated every client dependency to its newest permitted version. Version 1.12 of `gleam_time` also requires Gleam stdlib 1.3, unlike the locked 1.0.3, so the shared constraint was pinned below 1.12 and the lock entry was added by hand.
 - **Impact:** A small dependency addition causes unrelated version churn, or manual lockfile editing, in every package that depends on the changed package by path.
 - **Suggested fix:** `gleam update <package>` should also update transitive dependencies of path dependencies, and a targeted update mode should leave unrelated locked versions unchanged.
@@ -144,14 +144,14 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 
 ## 19. Guards cannot call functions
 
-- **Status:** open, minor
+- **Status:** worked around in this repository; upstream language behaviour unchanged
 - **Evidence:** A default-project helper in **shared/src/page.gleam** required a membership test, and the guard form was rejected because guards cannot call functions. The helper had to be restructured with a nested case expression.
 - **Impact:** Common lookup conditions in guards require extra nesting, which makes small helpers harder to read.
 - **Suggested fix:** The language documentation should show the nested-case pattern for lookup guards, or pure function calls should be permitted in guards.
 
 ## 20. Type and constructor imports with the same name are awkward
 
-- **Status:** open, minor
+- **Status:** documented in this repository; upstream ergonomics still open
 - **Evidence:** Test helpers in **shared/test/shared_test.gleam** and **server/test/server_test.gleam** needed both the `Todo` type and the `Todo` constructor, and the alias form was needed for the type in 1 case, while listing both forms was needed in the other.
 - **Impact:** Import lists are longer and less obvious, and the compiler error does not suggest the remedy.
 - **Suggested fix:** The Gleam tour should document the dual import explicitly, with an example for the common record type and constructor pairing.

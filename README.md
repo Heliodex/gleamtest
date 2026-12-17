@@ -34,6 +34,14 @@ python3 scripts/check_comments.py
 
 The shared tests cover the codecs, the model round trip, the rendered view, the filtering, and the reorder helpers. The server tests cover CRUD, restart persistence, the version 1 to version 2 migration, projects, editing, and per-project moves.
 
+## Local workarounds
+
+- Dragging is tracked by handlers on the app root, because Plinth exposes no pointer coordinate bindings. Tracking pauses while the pointer is outside the app column, and a move with no button held ends the drag when the pointer returns.
+- The version 1 to version 2 migration rebuilds the todos table, because SQLite refuses a REFERENCES column with a non-null default while foreign keys are on.
+- Lookup conditions in guards are written as nested case expressions, because Gleam guards cannot call functions.
+- A record type and constructor that are both used are imported in both forms, for example `type Todo` alongside `Todo`.
+- The `gleam_time` dependency in **shared/gleam.toml** is pinned below 1.12, because version 1.12 requires Gleam stdlib 1.3 while client and server lock stdlib 1.0.3. The client lock entry for `gleam_time` was added by hand, because a full `gleam update` also updates unrelated dependencies.
+
 ## Notes
 
 - Every mutation returns the whole board, so the client replaces its model instead of reconciling deltas.
