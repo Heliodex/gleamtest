@@ -121,12 +121,7 @@ pub fn field_string(fields: List(#(String, String)), name: String) -> String {
 }
 
 pub fn view(model: Model) -> Element(Message) {
-  // `is-dragging` is derived from the model rather than toggled on the
-  // document element: the drag state already lives here, so the class can
-  // never disagree with it. The root also carries the drag's pointer
-  // handlers, but only while a drag is active — attached then, they see
-  // every move that bubbles up from the list; unattached, ordinary
-  // pointer movement dispatches nothing.
+  // `is-dragging` is derived from the model rather than toggled on the document element: the drag state already lives here, so the class can never disagree with it. The root also carries the drag's pointer handlers, but only while a drag is active — attached then, they see every move that bubbles up from the list; unattached, ordinary pointer movement dispatches nothing.
   let root_attrs = [
     attribute.classes([
       #("app", True),
@@ -311,10 +306,7 @@ fn view_handle(busy: Bool, task: Todo) -> Element(Message) {
   )
 }
 
-/// Pointer movement while dragging, reported to the root so moves anywhere
-/// over the app — not just over the handle — move the dragged todo. A move
-/// with no button held means the release happened outside the app, so it
-/// ends the drag rather than moving anything.
+/// Pointer movement while dragging, reported to the root so moves anywhere over the app — not just over the handle — move the dragged todo. A move with no button held means the release happened outside the app, so it ends the drag rather than moving anything.
 fn pointer_move_handler() -> attribute.Attribute(Message) {
   event.advanced("pointermove", {
     use y <- decode.field("clientY", number_decoder())

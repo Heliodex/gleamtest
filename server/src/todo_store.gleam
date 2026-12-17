@@ -28,23 +28,16 @@ type State {
   State(connection: Connection)
 }
 
-/// Start a store on the default database file, `data/todos.db` relative to
-/// the server's working directory (where `dev.sh` runs it from).
+/// Start a store on the default database file, `data/todos.db` relative to the server's working directory (where `dev.sh` runs it from).
 pub fn start() -> Store {
   start_at(default_path)
 }
 
-/// Start a store on the SQLite file at `path`, creating it (and its parent
-/// directory) if needed. `":memory:"` gives a private in-memory database,
-/// which is what tests use. The connection is opened and migrated by the
-/// caller — so a bad path fails loudly here, at startup — then handed to the
-/// store process, which is its only user from then on.
+/// Start a store on the SQLite file at `path`, creating it (and its parent directory) if needed. `":memory:"` gives a private in-memory database, which is what tests use. The connection is opened and migrated by the caller — so a bad path fails loudly here, at startup — then handed to the store process, which is its only user from then on.
 pub fn start_at(path: String) -> Store {
   let connection = open_and_init(path)
 
-  // The store's subject must be created by the store process itself (only
-  // the owner may receive on it), so it bootstraps itself out over a
-  // temporary subject we own.
+  // The store's subject must be created by the store process itself (only the owner may receive on it), so it bootstraps itself out over a temporary subject we own.
   let bootstrap = process.new_subject()
   let _pid =
     process.spawn(fn() {
@@ -56,8 +49,7 @@ pub fn start_at(path: String) -> Store {
   Store(subject)
 }
 
-/// Close the connection and stop the store process. Mostly for tests that
-/// restart a store on the same file to prove the data survived.
+/// Close the connection and stop the store process. Mostly for tests that restart a store on the same file to prove the data survived.
 pub fn stop(store: Store) -> Nil {
   call(store, Shutdown)
 }
@@ -96,10 +88,7 @@ fn open_and_init(path: String) -> Connection {
      )",
   )
 
-  // Seed only a brand-new database (user_version 0), not one emptied by
-  // deleting every todo: those are different states and only the first
-  // should get the starter tasks. user_version doubles as the schema
-  // version for future migrations.
+  // Seed only a brand-new database (user_version 0), not one emptied by deleting every todo: those are different states and only the first should get the starter tasks. user_version doubles as the schema version for future migrations.
   case schema_version(connection) {
     0 -> {
       insert_seed(connection, "Write the Gleam Tasks app", True, 0)
@@ -226,9 +215,7 @@ fn loop(subject: Subject(Message), state: State) -> Nil {
     }
 
     MoveTodo(id, index, reply_to) -> {
-      // Reuse the pure, shared reorder, then renumber positions to match
-      // it — all in one transaction so an interruption can't leave the
-      // stored order half-moved.
+      // Reuse the pure, shared reorder, then renumber positions to match it — all in one transaction so an interruption can't leave the stored order half-moved.
       let reordered = shared.move_todo(list_all(connection), id, index)
       exec(connection, "BEGIN IMMEDIATE")
       let _ =

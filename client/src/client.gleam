@@ -51,9 +51,7 @@ fn initial_model_from_page() -> Model {
 // UPDATE ----------------------------------------------------------------------
 
 fn init(model: Model) -> #(Model, Effect(Message)) {
-  // No window-level listeners to install: while a drag is active the root
-  // element carries pointer handlers (see `page.view`), and the handle
-  // press that starts a drag is a Lustre handler too.
+  // No window-level listeners to install: while a drag is active the root element carries pointer handlers (see `page.view`), and the handle press that starts a drag is a Lustre handler too.
   #(model, effect.none())
 }
 
@@ -300,11 +298,7 @@ fn drop(model: Model, drag: Drag) -> #(Model, Effect(Message)) {
   }
 }
 
-/// Measure every live todo slot through plinth, top to bottom. Rects include
-/// the slot's current translateY shift, so subtract the shift the model
-/// applied (from `shifts`) to get the resting layout the drag maths assumes.
-/// Measurement only happens when no drag is active, so shifts are the only
-/// transform in play.
+/// Measure every live todo slot through plinth, top to bottom. Rects include the slot's current translateY shift, so subtract the shift the model applied (from `shifts`) to get the resting layout the drag maths assumes. Measurement only happens when no drag is active, so shifts are the only transform in play.
 fn measure_slots(shifts: Dict(Int, Spring)) -> List(Slot) {
   document.query_selector_all(".todo-slot[data-id]")
   |> array.to_list

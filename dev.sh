@@ -3,11 +3,7 @@
 #
 #   ./dev.sh
 #
-# Builds the client, starts the server (http://localhost:4000), then
-# watches client/src and shared/src: client changes rebuild the client
-# JS the server hands out, shared changes also restart the server.
-# Refresh the browser after a rebuild. Changes to server/src need a
-# restart (Ctrl-C and run again).
+# Builds the client, starts the server (http://localhost:4000), then watches client/src and shared/src: client changes rebuild the client JS the server hands out, shared changes also restart the server. Refresh the browser after a rebuild. Changes to server/src need a restart (Ctrl-C and run again).
 set -uo pipefail
 
 cd "$(dirname "$0")"
@@ -26,8 +22,7 @@ SERVER_PID=""
 
 start_server() {
 	echo "[dev] starting server on http://localhost:4000"
-	# setsid gives the server its own process group (gleam + the beam it
-	# spawns), so stop_server can kill both with one signal.
+	# setsid gives the server its own process group (gleam + the beam it spawns), so stop_server can kill both with one signal.
 	setsid bash -c 'cd server && exec gleam run' &
 	SERVER_PID=$!
 }

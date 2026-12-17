@@ -114,8 +114,7 @@ pub fn todo_store_emptied_db_is_not_reseeded_test() {
   let _ = todo_store.delete_todo(store, 2)
   todo_store.stop(store)
 
-  // Restarting an emptied database must not resurrect the seed todos, and
-  // the next id continues the sequence instead of reusing 1 or 2.
+  // Restarting an emptied database must not resurrect the seed todos, and the next id continues the sequence instead of reusing 1 or 2.
   let restarted = todo_store.start_at(path)
   todo_store.list_todos(restarted) |> should.equal([])
   todo_store.add_todo(restarted, "Only task")
