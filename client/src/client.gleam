@@ -1,6 +1,7 @@
 import gleam/dict.{type Dict}
 import gleam/float
 import gleam/int
+import gleam/javascript/array
 import gleam/javascript/promise
 import gleam/json
 import gleam/list
@@ -13,11 +14,12 @@ import lustre/effect.{type Effect}
 import page.{
   type Drag, type Message, type Model, type Motion, type Slot, AnimationFrame,
   Drag, DragMeasured, Model, Motion, NudgeMeasured, PointerMoved,
-  PointerReleased, TodoListReturned, UserNudgedHandle, UserPressedHandle,
+  PointerReleased, Slot, TodoListReturned, UserNudgedHandle, UserPressedHandle,
   UserSubmittedAddForm, UserSubmittedDeleteForm, UserSubmittedToggleForm,
   UserTypedTitle,
 }
 import plinth/browser/document
+import plinth/browser/dom_rect
 import plinth/browser/element
 import plinth/browser/window
 import rpc_client
@@ -112,7 +114,7 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
       case model.busy, model.motion.drag {
         False, None -> #(
           model,
-          measure(fn(slots) { DragMeasured(id, y, slots) }),
+          measure(model.motion.shifts, fn(slots) { DragMeasured(id, y, slots) }),
         )
         _, _ -> #(model, effect.none())
       }
@@ -161,7 +163,9 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
       case model.busy, model.motion.drag {
         False, None -> #(
           model,
-          measure(fn(slots) { NudgeMeasured(id, delta, slots) }),
+          measure(model.motion.shifts, fn(slots) {
+            NudgeMeasured(id, delta, slots)
+          }),
         )
         _, _ -> #(model, effect.none())
       }
@@ -300,20 +304,52 @@ fn drop(model: Model, drag: Drag) -> #(Model, Effect(Message)) {
   }
 }
 
-@external(javascript, "./drag_ffi.mjs", "measureSlots")
-fn measure_slots() -> List(Slot)
-
 @external(javascript, "./drag_ffi.mjs", "listenPointer")
 fn listen_pointer(on_move: fn(Float) -> Nil, on_release: fn() -> Nil) -> Nil
 
 @external(javascript, "./drag_ffi.mjs", "setDragging")
 fn do_set_dragging(value: Bool) -> Nil
 
-@external(javascript, "./drag_ffi.mjs", "focusHandle")
-fn focus_handle(id: Int) -> Nil
+/// Measure every live todo slot through plinth, top to bottom. Rects include
+/// the slot's current translateY shift, so subtract the shift the model
+/// applied (from `shifts`) to get the resting layout the drag maths assumes.
+/// Measurement only happens when no drag is active, so shifts are the only
+/// transform in play.
+fn measure_slots(shifts: Dict(Int, Spring)) -> List(Slot) {
+  document.query_selector_all(".todo-slot[data-id]")
+  |> array.to_list
+  |> list.filter_map(fn(el) {
+    case
+      element.get_attribute(el, "aria-hidden"),
+      element.dataset_get(el, "id")
+    {
+      Ok("true"), _ -> Error(Nil)
+      _, Ok(id_text) ->
+        case int.parse(id_text) {
+          Error(_) -> Error(Nil)
+          Ok(id) -> {
+            let rect = element.get_bounding_client_rect(el)
+            let shift =
+              dict.get(shifts, id)
+              |> result.map(fn(s) { s.position })
+              |> result.unwrap(0.0)
+            Ok(Slot(
+              id:,
+              top: dom_rect.y(rect) -. shift,
+              height: dom_rect.height(rect),
+            ))
+          }
+        }
+      _, _ -> Error(Nil)
+    }
+  })
+}
 
-fn measure(to_message: fn(List(Slot)) -> Message) -> Effect(Message) {
-  effect.from(fn(dispatch) { dispatch(to_message(measure_slots())) })
+fn measure(
+  shifts: Dict(Int, Spring),
+  to_message: fn(List(Slot)) -> Message,
+) -> Effect(Message) {
+  effect.from(fn(dispatch) { dispatch(to_message(measure_slots(shifts))) })
 }
 
 fn set_dragging(value: Bool) -> Effect(Message) {
@@ -322,7 +358,14 @@ fn set_dragging(value: Bool) -> Effect(Message) {
 
 /// Moving a keyed node in the DOM can drop focus, so put it back on the handle once the new order has painted.
 fn refocus_handle(id: Int) -> Effect(Message) {
-  effect.after_paint(fn(_, _) { focus_handle(id) })
+  effect.after_paint(fn(_, _) {
+    let selector =
+      ".todo-slot[data-id=\"" <> int.to_string(id) <> "\"] .todo__handle"
+    case document.query_selector(selector) {
+      Ok(handle) -> element.focus(handle)
+      Error(_) -> Nil
+    }
+  })
 }
 
 fn call_move(id: Int, index: Int) -> Effect(Message) {
