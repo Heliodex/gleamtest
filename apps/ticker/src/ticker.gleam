@@ -1,9 +1,7 @@
 //// The Gleam counterpart of the wt ticker example: a beat is recorded every 2 seconds (10 seconds in the wt original, shortened so the behaviour is visible without waiting), each beat enqueues a durable job, and the job is delivered by calling this app's own /jobs/beat endpoint over loopback HTTP. The wt supervisor provides the schedule and the job queue; here a spawned process and SQLite tables provide both.
 
-import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/erlang/process
-import gleam/http.{Post}
 import gleam/http/request.{type Request}
 import gleam/int
 import gleam/io
@@ -264,62 +262,63 @@ fn view_page(
   ])
 }
 
-fn handler(connection: Connection, req: Request(MistConnection)) {
-  case req.method, req.path {
-    Post, "/jobs/beat" -> handle_job_beat(connection, req)
-    Post, "/tick" -> {
+fn handle_index(connection: Connection) {
+  case list_beats(connection), list_jobs(connection), job_counts(connection) {
+    Ok(beats), Ok(jobs), Ok(counts) ->
+      ssr_shell.string_response(200, view_page(beats, jobs, counts), [
+        #("Content-Type", "text/html; charset=utf-8"),
+      ])
+    Error(message), _, _ -> ssr_shell.string_response(500, message, [])
+    _, Error(message), _ -> ssr_shell.string_response(500, message, [])
+    _, _, Error(message) -> ssr_shell.string_response(500, message, [])
+  }
+}
+
+fn routes(connection: Connection) -> List(ssr_shell.Route) {
+  [
+    ssr_shell.route("GET", "/", fn(_, _) { handle_index(connection) }),
+    ssr_shell.route("POST", "/tick", fn(_, _) {
       let #(slot, at) = now_slot_and_at()
       case enqueue_beat(connection, slot, at) {
         Ok(_) -> ssr_shell.string_response(204, "", [])
         Error(message) -> ssr_shell.string_response(500, message, [])
       }
-    }
-    _, "/" -> {
-      case
-        list_beats(connection),
-        list_jobs(connection),
-        job_counts(connection)
-      {
-        Ok(beats), Ok(jobs), Ok(counts) ->
-          ssr_shell.string_response(200, view_page(beats, jobs, counts), [
-            #("Content-Type", "text/html; charset=utf-8"),
-          ])
-        Error(message), _, _ -> ssr_shell.string_response(500, message, [])
-        _, Error(message), _ -> ssr_shell.string_response(500, message, [])
-        _, _, Error(message) -> ssr_shell.string_response(500, message, [])
-      }
-    }
-    _, _ -> ssr_shell.string_response(404, "Not found", [])
-  }
+    }),
+    ssr_shell.route("POST", "/jobs/beat", fn(req, _) {
+      handle_job_beat(connection, req)
+    }),
+  ]
+}
+
+fn handler(connection: Connection, req: Request(MistConnection)) {
+  ssr_shell.dispatch(routes(connection), req, fn(_) {
+    ssr_shell.string_response(404, "Not found", [])
+  })
 }
 
 fn handle_job_beat(connection: Connection, req: Request(MistConnection)) {
-  case mist.read_body(req, 1024) {
-    Error(_) ->
+  case ssr_shell.read_text_body(req, 1024) {
+    Error(ssr_shell.BodyTooLarge) | Error(ssr_shell.BodyUnreadable) ->
       ssr_shell.string_response(400, "Failed to read request body", [])
-    Ok(req) ->
-      case bit_array.to_string(req.body) {
-        Error(_) ->
-          ssr_shell.string_response(400, "Request body is not valid UTF-8", [])
-        Ok(body) -> {
-          let slot_decoder = {
-            use slot <- decode.field("slot", decode.int)
-            decode.success(slot)
-          }
-          case json.parse(body, slot_decoder) {
-            Error(_) ->
-              ssr_shell.string_response(400, "Failed to decode beat", [])
-            Ok(slot) ->
-              case complete_job(connection, slot) {
-                Ok(_) -> {
-                  io.println("ticker job beat " <> int.to_string(slot))
-                  ssr_shell.string_response(204, "", [])
-                }
-                Error(message) -> ssr_shell.string_response(500, message, [])
-              }
-          }
-        }
+    Error(ssr_shell.BodyNotUtf8) ->
+      ssr_shell.string_response(400, "Request body is not valid UTF-8", [])
+    Ok(body) -> {
+      let slot_decoder = {
+        use slot <- decode.field("slot", decode.int)
+        decode.success(slot)
       }
+      case json.parse(body, slot_decoder) {
+        Error(_) -> ssr_shell.string_response(400, "Failed to decode beat", [])
+        Ok(slot) ->
+          case complete_job(connection, slot) {
+            Ok(_) -> {
+              io.println("ticker job beat " <> int.to_string(slot))
+              ssr_shell.string_response(204, "", [])
+            }
+            Error(message) -> ssr_shell.string_response(500, message, [])
+          }
+      }
+    }
   }
 }
 
