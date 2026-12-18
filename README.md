@@ -18,7 +18,7 @@ The script builds the client, starts the server at http://localhost:4000, and th
 
 ## Layout
 
-Apps live under **apps/**, with 1 directory per package inside each app. The main app is **apps/todo/**. Smaller example apps built to probe the stack against the wt examples live alongside it: **apps/hello/**, **apps/notes/**, **apps/ticker/**, and **apps/shelf/**, each with its own README.
+Apps live under **apps/**, with 1 directory per package inside each app. The main app is **apps/todo/**. Smaller example apps built to probe the stack against the wt examples live alongside it: **apps/hello/**, **apps/notes/**, **apps/ticker/**, **apps/shelf/**, and **apps/pantry/**, each with its own README.
 
 - **apps/todo/shared/** contains the model, the view, the wire codecs, the spring animation code, and the pure reorder and filtering logic. It is compiled for both targets, so it must not contain target-specific code.
 - **apps/todo/client/** contains the browser update loop and the stylesheet in **apps/todo/client/static/styles.css**.
