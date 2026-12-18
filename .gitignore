@@ -11,4 +11,5 @@ erl_crash.dump
 /packages/ssr_shell/build
 /apps/todo/server/data/
 /apps/ticker/data/
+/apps/notes/data/
 /apps/*/build

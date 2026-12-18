@@ -173,7 +173,7 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 ## 25. Sibling packages resolve shared dependencies independently and drift
 
 - **Status:** open
-- **Evidence:** Building **apps/hello** resolved gleam_http to a newer permitted version than the version locked by **apps/todo/server**, and `Request.query` had changed from `String` to `Option(String)` between them. The earlier `gleam_fetch` pin below 1.5 in **packages/remote_client** was needed for the same reason.
+- **Evidence:** Building **apps/hello** resolved gleam_http to a newer permitted version than the version locked by **apps/todo/server**, and `Request.query` had changed from `String` to `Option(String)` between them. The earlier `gleam_fetch` pin below 1.5 in **packages/remote_client** was needed for the same reason. Building **apps/notes** resolved Gleam stdlib 1.3.2 against the todo lock of 1.0.3, in which `list.range` no longer exists, and emitted deprecation warnings from gleam_http 4.5 internals.
 - **Impact:** Identical constraint strings produce different dependency versions in sibling packages, so code that compiles in 1 app fails in another, and fixes must be rediscovered per app.
 - **Suggested fix:** Sibling package constraints should be pinned to the range already proven by the oldest app, or a single workspace lock should be adopted if the tooling gains one.
 
@@ -183,3 +183,17 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 - **Evidence:** Building **apps/ticker** on the Erlang target failed because `gleam_fetch` declares a JavaScript target, and `gleam_erlang` provides no HTTP client module. The wt ticker delivers jobs by calling its own endpoint over loopback HTTP; the Gleam counterpart delivers in-process instead, while keeping the `/jobs/beat` endpoint for external delivery.
 - **Impact:** An Erlang server in this stack cannot make outbound HTTP calls with the fetch package, so server-to-server and webhook-style calls need another client or an FFI shim.
 - **Suggested fix:** An Erlang HTTP client should be provided, either in `gleam_fetch` or in `gleam_erlang`, with the same request shape.
+
+## 27. Mist body limits only fire on the Content-Length header
+
+- **Status:** worked around in this repository; upstream behaviour still open
+- **Evidence:** Building **apps/notes** showed that `mist.read_body` reports `ExcessBody` only when the `Content-Length` header exceeds the limit. A body sent without an accurate length, such as a chunked body, is read up to the limit with no error, so a handler that needs a strict size cap must also check the byte size of what was read. The notes handler reads 1 byte over the limit and then checks the size explicitly.
+- **Impact:** A handler that trusts the limit alone can store or act on more input than intended for chunked requests.
+- **Suggested fix:** Mist should report excess based on bytes actually read, or document that the limit is a hint and show the explicit size check.
+
+## 28. Two Gleam syntax forms mislead on first use
+
+- **Status:** open, minor
+- **Evidence:** Building **apps/notes** hit 2 pitfalls. A module constant used as a case pattern literal instead binds a fresh variable, making later clauses unreachable without any warning at the pattern. A `panic as "message" <> suffix` line parses the panic as only the literal, leaving the concatenation unreachable, so the braced block form is required.
+- **Impact:** Both forms compile or appear to compile while doing something other than intended, and the compiler does not flag either.
+- **Suggested fix:** The compiler should warn when a case pattern variable shadows a module constant, and the tour should show the braced panic form for composed messages.
