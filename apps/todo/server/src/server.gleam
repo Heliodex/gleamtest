@@ -1,4 +1,3 @@
-import gleam/erlang/process
 import gleam/http/request.{type Request}
 import gleam/int
 import gleam/io
@@ -208,17 +207,5 @@ pub fn main() {
     }),
   ]
 
-  let ok =
-    mist.new(fn(req) { handle_request(store, today, routes, req) })
-    |> mist.bind("localhost")
-    |> mist.with_ipv6
-    |> mist.port(4000)
-    |> mist.start
-
-  case ok {
-    Error(_) -> io.println("Failed to start server")
-    _ -> Nil
-  }
-
-  process.sleep_forever()
+  ssr_shell.serve(4000, fn(req) { handle_request(store, today, routes, req) })
 }

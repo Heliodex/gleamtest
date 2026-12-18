@@ -155,3 +155,17 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 - **Evidence:** Test helpers in **apps/todo/shared/test/shared_test.gleam** and **apps/todo/server/test/server_test.gleam** needed both the `Todo` type and the `Todo` constructor, and the alias form was needed for the type in 1 case, while listing both forms was needed in the other.
 - **Impact:** Import lists are longer and less obvious, and the compiler error does not suggest the remedy.
 - **Suggested fix:** The Gleam tour should document the dual import explicitly, with an example for the common record type and constructor pairing.
+
+## 23. No server bootstrap helper for a new app
+
+- **Status:** fixed in this repository
+- **Evidence:** Building server-only example apps showed that every app repeats the Mist bind, IPv6, port, start, failure print, and sleep-forever sequence. `ssr_shell.serve` now provides it in 1 call, and the todo server uses it.
+- **Impact:** Minimal apps carry boilerplate that has nothing to do with the app, and a missing IPv6 or bind call is an easy mistake in each copy.
+- **Suggested fix:** The bootstrap should live in the shared shell package, as `ssr_shell.serve` now does.
+
+## 24. The page shell assumed a JavaScript client always exists
+
+- **Status:** fixed in this repository
+- **Evidence:** `ssr_shell.page_shell` always emitted the js-class script, the model script, and the module script. A server-only page therefore referenced a client module that did not exist, and the js class hid the no-JavaScript controls with no script to replace them. An empty client module now omits all 3 scripts, an empty stylesheet path omits the link, and `page_shell_with_head` accepts extra head elements, such as a meta refresh or an inline script.
+- **Impact:** Server-only apps had to hand-build their HTML or accept a broken script reference on every page.
+- **Suggested fix:** The shell should treat the client module and stylesheet as optional, as it now does.

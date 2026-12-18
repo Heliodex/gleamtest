@@ -2,9 +2,12 @@
 
 import gleam/bit_array
 import gleam/bytes_tree
+import gleam/erlang/process
 import gleam/http.{Post}
 import gleam/http/request.{type Request}
 import gleam/http/response.{type Response, Response as HttpResponse}
+import gleam/int
+import gleam/io
 import gleam/json.{type Json}
 import gleam/list
 import gleam/string
@@ -31,6 +34,24 @@ pub fn load_file(filename, headers) {
   }
 }
 
+/// Bind and serve `handler` on localhost at `port`, then sleep forever. The one-line bootstrap every app would otherwise repeat.
+pub fn serve(
+  port: Int,
+  handler: fn(Request(Connection)) -> Response(ResponseData),
+) -> Nil {
+  let started =
+    mist.new(handler)
+    |> mist.bind("localhost")
+    |> mist.with_ipv6
+    |> mist.port(port)
+    |> mist.start
+  case started {
+    Error(_) -> io.println("Failed to start server")
+    Ok(_) -> io.println("Listening on http://localhost:" <> int.to_string(port))
+  }
+  process.sleep_forever()
+}
+
 /// The page, server-rendered with Lustre: the given view is rendered into `#app` (so the page has content before – or without – any JavaScript) along with the model as JSON for the client to hydrate from, plus the module script that starts it.
 pub fn page_shell(
   title: String,
@@ -39,6 +60,49 @@ pub fn page_shell(
   model_json: Json,
   view: Element(a),
 ) -> String {
+  page_shell_with_head(
+    title,
+    stylesheet_href,
+    client_module,
+    model_json,
+    view,
+    [],
+  )
+}
+
+/// Like `page_shell`, with extra elements appended to the head, such as a meta refresh or an inline style or script. An empty `client_module` omits the hydration and module scripts, for server-only pages, and an empty `stylesheet_href` omits the stylesheet link.
+pub fn page_shell_with_head(
+  title: String,
+  stylesheet_href: String,
+  client_module: String,
+  model_json: Json,
+  view: Element(a),
+  extra_head: List(Element(a)),
+) -> String {
+  let stylesheet = case stylesheet_href {
+    "" -> []
+    href -> [
+      html.link([
+        attribute.rel("stylesheet"),
+        attribute.href(href),
+      ]),
+    ]
+  }
+  let scripts = case client_module {
+    "" -> []
+    module -> [
+      // Runs before first paint, so JavaScript browsers never flash the no-JS controls; CSS keys off this class to show the JavaScript controls instead.
+      html.script([], "document.documentElement.classList.add(\"js\")"),
+      html.script(
+        [attribute.type_("application/json"), attribute.id("model")],
+        json.to_string(model_json),
+      ),
+      html.script(
+        [attribute.type_("module")],
+        "import { main } from \"" <> module <> "\"\n\nmain()",
+      ),
+    ]
+  }
   let document =
     html.html([attribute.lang("en-GB")], [
       html.head([], [
@@ -47,20 +111,7 @@ pub fn page_shell(
           attribute.name("viewport"),
           attribute.content("width=device-width, initial-scale=1"),
         ]),
-        html.link([
-          attribute.rel("stylesheet"),
-          attribute.href(stylesheet_href),
-        ]),
-        // Runs before first paint, so JavaScript browsers never flash the no-JS controls; CSS keys off this class to show the JavaScript controls instead.
-        html.script([], "document.documentElement.classList.add(\"js\")"),
-        html.script(
-          [attribute.type_("application/json"), attribute.id("model")],
-          json.to_string(model_json),
-        ),
-        html.script(
-          [attribute.type_("module")],
-          "import { main } from \"" <> client_module <> "\"\n\nmain()",
-        ),
+        ..list.flatten([stylesheet, extra_head, scripts])
       ]),
       html.body([], [html.div([attribute.id("app")], [view])]),
     ])
