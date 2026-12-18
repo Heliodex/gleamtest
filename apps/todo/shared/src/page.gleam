@@ -10,6 +10,7 @@ import gleam/option.{type Option, None, Some}
 import gleam/order.{Eq, Gt, Lt}
 import gleam/result
 import gleam/string
+import listkit.{type Motion, type Slot}
 import lustre/attribute
 import lustre/element.{type Element, none}
 import lustre/element/html
@@ -21,7 +22,6 @@ import shared.{
   type DeleteProjectRequest, type EditTodoRequest, type Priority, type Project,
   type Todo, High, Low, Medium,
 }
-import spring.{type Spring}
 
 /// Which tasks are shown by completion state.
 pub type StatusFilter {
@@ -49,50 +49,12 @@ pub type Model {
     search: String,
     status_filter: StatusFilter,
     sort_order: SortOrder,
-    motion: Motion,
+    motion: Motion(Todo),
   )
 }
 
-/// Client-only animation state. It is never serialised: the server always renders every todo fully settled, and a freshly hydrated client starts with nothing in flight.
-pub type Motion {
-  Motion(
-    /// One spring per todo that is entering (0 → 1) or leaving (→ 0). Todos without a spring are at rest, fully shown.
-    springs: Dict(Int, Spring),
-    /// Todos the server has already deleted but which are still animating out, with the index they were removed from so they shrink in place.
-    leaving: List(#(Int, Todo)),
-    /// Vertical offsets in px, one spring per todo being nudged out of the way of a drag or easing into its new place after a drop. At rest at 0 they are dropped.
-    shifts: Dict(Int, Spring),
-    /// The reorder in progress, if any.
-    drag: Option(Drag),
-    /// Timestamp of the previous animation frame, or `None` when no frame loop is running.
-    last_frame: Option(Float),
-  )
-}
-
-/// A todo's slot as measured on screen when a drag starts. Heights include the gap below each card, so shifting a neighbour by the dragged slot's height lands it exactly in the vacated spot.
-pub type Slot {
-  Slot(id: Int, top: Float, height: Float)
-}
-
-pub type Drag {
-  Drag(
-    id: Int,
-    start_y: Float,
-    current_y: Float,
-    slots: List(Slot),
-    from_index: Int,
-    to_index: Int,
-  )
-}
-
-pub fn no_motion() -> Motion {
-  Motion(
-    springs: dict.new(),
-    leaving: [],
-    shifts: dict.new(),
-    drag: None,
-    last_frame: None,
-  )
+pub fn no_motion() -> Motion(Todo) {
+  listkit.no_motion()
 }
 
 pub type Message {

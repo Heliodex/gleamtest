@@ -1,0 +1,7 @@
+name = "listkit"
+version = "0.1.0"
+description = "Animated list core for Gleam apps: motion state, drag maths, and pure spring stepping on either target"
+
+[dependencies]
+springs = { path = "../springs" }
+gleam_stdlib = ">= 1.0.3 and < 2.0.0"

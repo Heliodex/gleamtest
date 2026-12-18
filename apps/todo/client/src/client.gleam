@@ -1,37 +1,33 @@
-import gleam/dict.{type Dict}
-import gleam/float
+import gleam/dict
 import gleam/int
 import gleam/io
-import gleam/javascript/array
 import gleam/javascript/promise
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import gleam/set
 import gleam/string
+import listkit.{type Drag, type Motion, Drag, Motion}
+import listkit_client
 import lustre
 import lustre/effect.{type Effect}
 import page.{
-  type Drag, type Message, type Model, type Motion, type Slot, AnimationFrame,
-  BoardReturned, Drag, DragMeasured, Model, Motion, NudgeMeasured, PointerMoved,
-  PointerReleased, Slot, UserChangedSortOrder, UserChangedStatusFilter,
-  UserNudgedHandle, UserPolled, UserPressedHandle, UserSelectedProject,
-  UserSubmittedAddForm, UserSubmittedAddProjectForm, UserSubmittedDeleteForm,
-  UserSubmittedDeleteProjectForm, UserSubmittedEditForm, UserSubmittedToggleForm,
-  UserTypedSearch, UserTypedTitle,
+  type Message, type Model, AnimationFrame, BoardReturned, DragMeasured, Model,
+  NudgeMeasured, PointerMoved, PointerReleased, UserChangedSortOrder,
+  UserChangedStatusFilter, UserNudgedHandle, UserPolled, UserPressedHandle,
+  UserSelectedProject, UserSubmittedAddForm, UserSubmittedAddProjectForm,
+  UserSubmittedDeleteForm, UserSubmittedDeleteProjectForm, UserSubmittedEditForm,
+  UserSubmittedToggleForm, UserTypedSearch, UserTypedTitle,
 }
 import plinth/browser/document
-import plinth/browser/dom_rect
 import plinth/browser/element
-import plinth/browser/window
 import rpc_client
 import shared.{
   type AddProjectRequest, type AddTodoRequest, type DeleteProjectRequest,
   type EditTodoRequest, type Todo, AddProjectRequest, DeleteTodoRequest,
   MoveTodoRequest, ToggleTodoRequest,
 }
-import spring.{type Spring}
+import spring
 import timers
 
 pub fn main() {
@@ -192,8 +188,12 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
       }
 
     BoardReturned(Ok(board)) -> {
-      let motion = reconcile(model.motion, model.todos, board.todos)
-      let #(motion, frame) = ensure_frame_loop(motion)
+      let motion =
+        listkit.reconcile(model.motion, model.todos, board.todos, fn(task) {
+          task.id
+        })
+      let #(motion, frame) =
+        listkit_client.ensure_frame_loop(motion, AnimationFrame)
       #(
         Model(
           ..model,
@@ -221,13 +221,15 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
       case model.busy, model.motion.drag, page.drag_enabled(model) {
         False, None, True -> #(
           model,
-          measure(model.motion.shifts, fn(slots) { DragMeasured(id, y, slots) }),
+          listkit_client.measure(model.motion.shifts, fn(slots) {
+            DragMeasured(id, y, slots)
+          }),
         )
         _, _, _ -> #(model, effect.none())
       }
 
     DragMeasured(id, y, slots) ->
-      case index_of(slots, id) {
+      case listkit.index_of(slots, id) {
         Error(_) -> #(model, effect.none())
         Ok(from) -> {
           let drag = Drag(id, y, y, slots, from, from)
@@ -245,14 +247,16 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
       case model.motion.drag {
         None -> #(model, effect.none())
         Some(drag) -> {
-          let drag = Drag(..drag, current_y: y, to_index: drop_index(drag, y))
+          let drag =
+            Drag(..drag, current_y: y, to_index: listkit.drop_index(drag, y))
           let motion =
             Motion(
               ..model.motion,
               drag: Some(drag),
-              shifts: retarget_shifts(model.motion.shifts, drag),
+              shifts: listkit.retarget_shifts(model.motion.shifts, drag),
             )
-          let #(motion, frame) = ensure_frame_loop(motion)
+          let #(motion, frame) =
+            listkit_client.ensure_frame_loop(motion, AnimationFrame)
           #(Model(..model, motion:), frame)
         }
       }
@@ -270,7 +274,7 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
       case model.busy, model.motion.drag, page.drag_enabled(model) {
         False, None, True -> #(
           model,
-          measure(model.motion.shifts, fn(slots) {
+          listkit_client.measure(model.motion.shifts, fn(slots) {
             NudgeMeasured(id, delta, slots)
           }),
         )
@@ -279,13 +283,13 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
 
     // A keyboard move is a drag that never moves the pointer: drop straight at the neighbouring index and let the springs carry both todos there.
     NudgeMeasured(id, delta, slots) ->
-      case index_of(slots, id) {
+      case listkit.index_of(slots, id) {
         Error(_) -> #(model, effect.none())
         Ok(from) -> {
           let to = int.clamp(from + delta, min: 0, max: list.length(slots) - 1)
           let #(model, effects) =
             drop(model, Drag(id, 0.0, 0.0, slots, from, to))
-          #(model, effect.batch([effects, refocus_handle(id)]))
+          #(model, effect.batch([effects, listkit_client.refocus_handle(id)]))
         }
       }
 
@@ -302,62 +306,9 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
 
 // REORDERING ------------------------------------------------------------------
 
-fn index_of(slots: List(Slot), id: Int) -> Result(Int, Nil) {
-  slots
-  |> list.index_map(fn(slot, index) { #(slot.id, index) })
-  |> list.key_find(id)
-}
-
-fn others(drag: Drag) -> List(Slot) {
-  list.filter(drag.slots, fn(slot) { slot.id != drag.id })
-}
-
-fn center(slot: Slot) -> Float {
-  slot.top +. slot.height /. 2.0
-}
-
-/// Where the dragged todo would land: the number of other todos whose centre is above the dragged card's centre. That's directly the index `shared.move_todo` wants.
-fn drop_index(drag: Drag, y: Float) -> Int {
-  case list.find(drag.slots, fn(slot) { slot.id == drag.id }) {
-    Error(_) -> drag.from_index
-    Ok(dragged) -> {
-      let dragged_center = center(dragged) +. y -. drag.start_y
-      list.count(others(drag), fn(slot) { center(slot) <. dragged_center })
-    }
-  }
-}
-
-/// How far each other todo must move to open a gap at `to_index`: the ones the dragged card has passed step one dragged-slot height towards where it came from.
-fn shift_target(drag: Drag, slot_id: Int) -> Float {
-  let height =
-    list.find(drag.slots, fn(slot) { slot.id == drag.id })
-    |> result.map(fn(slot) { slot.height })
-    |> result.unwrap(0.0)
-  case index_of(drag.slots, slot_id) {
-    Error(_) -> 0.0
-    Ok(i) ->
-      case drag.from_index < drag.to_index, drag.to_index < drag.from_index {
-        True, _ if i > drag.from_index && i <= drag.to_index -> 0.0 -. height
-        _, True if i >= drag.to_index && i < drag.from_index -> height
-        _, _ -> 0.0
-      }
-  }
-}
-
-fn retarget_shifts(shifts: Dict(Int, Spring), drag: Drag) -> Dict(Int, Spring) {
-  list.fold(others(drag), shifts, fn(shifts, slot) {
-    let target = shift_target(drag, slot.id)
-    case dict.get(shifts, slot.id), target == 0.0 {
-      Ok(s), _ -> dict.insert(shifts, slot.id, spring.retarget(s, target))
-      Error(_), True -> shifts
-      Error(_), False -> dict.insert(shifts, slot.id, spring.new(0.0, target))
-    }
-  })
-}
-
 /// Commit a reorder. The list is reordered immediately (the same `shared.move_todo` the server runs), so every todo's resting position jumps; each one's spring is rebased by that jump so nothing visibly moves, then eases to rest. The dragged card starts from wherever the pointer left it.
 fn drop(model: Model, drag: Drag) -> #(Model, Effect(Message)) {
-  let rest = others(drag)
+  let rest = listkit.others(drag)
   let first_top =
     list.first(drag.slots) |> result.map(fn(s) { s.top }) |> result.unwrap(0.0)
   let new_top =
@@ -374,7 +325,7 @@ fn drop(model: Model, drag: Drag) -> #(Model, Effect(Message)) {
   // Pointer drags already moved the neighbours; a nudge (start == current) didn't, so its neighbours start from their old place, one slot away.
   let shifts =
     list.fold(rest, model.motion.shifts, fn(shifts, slot) {
-      let target = shift_target(drag, slot.id)
+      let target = listkit.shift_target(drag, slot.id)
       let current = case dict.get(shifts, slot.id) {
         Ok(s) -> s
         Error(_) -> spring.new(0.0, 0.0)
@@ -394,7 +345,8 @@ fn drop(model: Model, drag: Drag) -> #(Model, Effect(Message)) {
   let shifts = dict.insert(shifts, drag.id, spring.new(residual, 0.0))
 
   let motion = Motion(..model.motion, drag: None, shifts:)
-  let #(motion, frame) = ensure_frame_loop(motion)
+  let #(motion, frame) =
+    listkit_client.ensure_frame_loop(motion, AnimationFrame)
 
   case drag.to_index == drag.from_index {
     True -> #(Model(..model, motion:), frame)
@@ -411,74 +363,6 @@ fn drop(model: Model, drag: Drag) -> #(Model, Effect(Message)) {
   }
 }
 
-/// Measure every live todo slot through plinth, top to bottom. Rects include the slot's current translateY shift, so subtract the shift the model applied (from `shifts`) to get the resting layout the drag maths assumes. Measurement only happens when no drag is active, so shifts are the only transform in play.
-fn measure_slots(shifts: Dict(Int, Spring)) -> List(Slot) {
-  document.query_selector_all(".todo-slot[data-id]")
-  |> array.to_list
-  |> list.filter_map(fn(el) {
-    case
-      element.get_attribute(el, "aria-hidden"),
-      element.dataset_get(el, "id")
-    {
-      Ok("true"), _ -> Error(Nil)
-      _, Ok(id_text) ->
-        case int.parse(id_text) {
-          Error(_) -> Error(Nil)
-          Ok(id) -> {
-            let rect = element.get_bounding_client_rect(el)
-            let shift =
-              dict.get(shifts, id)
-              |> result.map(fn(s) { s.position })
-              |> result.unwrap(0.0)
-            Ok(Slot(
-              id:,
-              top: dom_rect.y(rect) -. shift,
-              height: dom_rect.height(rect),
-            ))
-          }
-        }
-      _, _ -> Error(Nil)
-    }
-  })
-}
-
-fn measure(
-  shifts: Dict(Int, Spring),
-  to_message: fn(List(Slot)) -> Message,
-) -> Effect(Message) {
-  effect.from(fn(dispatch) { dispatch(to_message(measure_slots(shifts))) })
-}
-
-/// Moving a keyed node in the DOM can drop focus, so put it back on the handle once the new order has painted.
-fn refocus_handle(id: Int) -> Effect(Message) {
-  effect.after_paint(fn(_, _) {
-    let selector =
-      ".todo-slot[data-id=\"" <> int.to_string(id) <> "\"] .todo__handle"
-    case document.query_selector(selector) {
-      Ok(handle) -> {
-        // Plinth focus takes no options, so the scroll position is restored if focusing moved it.
-        let before_x = window.scroll_x(window.self())
-        let before_y = window.scroll_y(window.self())
-        element.focus(handle)
-        case
-          window.scroll_x(window.self()) == before_x
-          && window.scroll_y(window.self()) == before_y
-        {
-          True -> Nil
-          False ->
-            element.scroll_to(
-              document.body(),
-              int.to_float(before_y),
-              int.to_float(before_x),
-              "instant",
-            )
-        }
-      }
-      Error(_) -> Nil
-    }
-  })
-}
-
 fn call_move(id: Int, index: Int) -> Effect(Message) {
   effect.from(fn(dispatch) {
     let _ =
@@ -491,83 +375,12 @@ fn call_move(id: Int, index: Int) -> Effect(Message) {
 
 // MOTION ----------------------------------------------------------------------
 
-/// Diff the old and new todo lists into spring targets: new ids spring in from 0, removed ids keep rendering at their old index and spring out to 0. A todo removed while still entering carries its current position and velocity into the exit.
-fn reconcile(motion: Motion, old: List(Todo), new: List(Todo)) -> Motion {
-  let old_ids = set.from_list(list.map(old, fn(task) { task.id }))
-  let new_ids = set.from_list(list.map(new, fn(task) { task.id }))
-
-  let springs =
-    list.fold(new, motion.springs, fn(springs, task) {
-      case set.contains(old_ids, task.id) {
-        True -> springs
-        False -> dict.insert(springs, task.id, spring.new(0.0, 1.0))
-      }
-    })
-
-  let removed =
-    old
-    |> list.index_map(fn(task, index) { #(index, task) })
-    |> list.filter(fn(entry) { !set.contains(new_ids, { entry.1 }.id) })
-
-  let springs =
-    list.fold(removed, springs, fn(springs, entry) {
-      let current =
-        dict.get(springs, { entry.1 }.id) |> result.unwrap(spring.new(1.0, 1.0))
-      dict.insert(springs, { entry.1 }.id, spring.retarget(current, 0.0))
-    })
-
-  Motion(..motion, springs:, leaving: list.append(motion.leaving, removed))
-}
-
-/// Start the requestAnimationFrame loop if there is something to animate and it isn't already running.
-fn ensure_frame_loop(motion: Motion) -> #(Motion, Effect(Message)) {
-  case is_moving(motion), motion.last_frame {
-    False, _ -> #(motion, effect.none())
-    True, Some(_) -> #(motion, effect.none())
-    // -1.0 marks "running, no timestamp yet"; the first tick uses a nominal frame.
-    True, None -> #(Motion(..motion, last_frame: Some(-1.0)), next_frame())
-  }
-}
-
-fn is_moving(motion: Motion) -> Bool {
-  let moving = fn(_, s) { !spring.at_rest(s) }
-  !dict.is_empty(dict.filter(motion.springs, moving))
-  || !dict.is_empty(dict.filter(motion.shifts, moving))
-}
-
-/// Advance every spring by the real time since the last frame, drop settled ones (and the leaving todos they belonged to), and keep the loop going only while anything is still moving. Public so tests can step the animation with synthetic timestamps instead of a real frame source.
-pub fn tick(motion: Motion, now: Float) -> #(Motion, Effect(Message)) {
-  let dt = case motion.last_frame {
-    Some(last) if last >=. 0.0 -> float.min({ now -. last } /. 1000.0, 0.064)
-    _ -> 1.0 /. 60.0
-  }
-
-  let stepped = dict.map_values(motion.springs, fn(_, s) { spring.step(s, dt) })
-  let springs = dict.filter(stepped, fn(_, s) { !spring.at_rest(s) })
-  let leaving =
-    list.filter(motion.leaving, fn(entry) {
-      dict.has_key(springs, { entry.1 }.id)
-    })
-
-  // A shift resting at a non-zero target (a neighbour holding a gap open mid-drag) must stay, or it would snap back.
-  let shifts =
-    motion.shifts
-    |> dict.map_values(fn(_, s) { spring.step(s, dt) })
-    |> dict.filter(fn(_, s) { !{ spring.at_rest(s) && s.target == 0.0 } })
-
-  let motion = Motion(..motion, springs:, leaving:, shifts:)
-  case is_moving(motion) {
-    False -> #(Motion(..motion, last_frame: None), effect.none())
-    True -> #(Motion(..motion, last_frame: Some(now)), next_frame())
-  }
-}
-
-fn next_frame() -> Effect(Message) {
-  effect.from(fn(dispatch) {
-    let _ =
-      window.request_animation_frame(fn(now) { dispatch(AnimationFrame(now)) })
-    Nil
-  })
+/// Advance the animation by 1 frame. Public so tests can step the animation with synthetic timestamps instead of a real frame source.
+pub fn tick(
+  motion: Motion(Todo),
+  now: Float,
+) -> #(Motion(Todo), Effect(Message)) {
+  listkit_client.tick(motion, now, AnimationFrame, fn(task) { task.id })
 }
 
 // EFFECTS ---------------------------------------------------------------------

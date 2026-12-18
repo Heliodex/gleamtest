@@ -10,6 +10,7 @@ lustre = ">= 5.8.0 and < 6.0.0"
 gleam_time = ">= 1.11.0 and < 1.12.0"
 remote = { path = "../../../packages/remote" }
 springs = { path = "../../../packages/springs" }
+listkit = { path = "../../../packages/listkit" }
 
 [dev_dependencies]
 gleeunit = ">= 1.11.0 and < 2.0.0"

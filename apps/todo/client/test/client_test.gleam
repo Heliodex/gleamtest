@@ -4,7 +4,8 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleeunit
 import gleeunit/should
-import page
+import listkit.{type Motion, Motion}
+import shared.{type Todo}
 import spring
 
 pub fn main() -> Nil {
@@ -19,8 +20,8 @@ pub fn hello_world_test() {
   assert greeting == "Hello, Joe!"
 }
 
-fn motion_with_spring() -> page.Motion {
-  page.Motion(
+fn motion_with_spring() -> Motion(Todo) {
+  Motion(
     springs: dict.from_list([#(1, spring.new(0.0, 1.0))]),
     leaving: [],
     shifts: dict.new(),
