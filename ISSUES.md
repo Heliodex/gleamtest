@@ -186,7 +186,7 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 
 ## 30. The form handler cannot express custom statuses or headers
 
-- **Status:** worked around in this repository; upstream shell behaviour still open
+- **Status:** fixed in this repository
 - **Evidence:** `ssr_shell.handle_form` answers only 200 with the action's HTML or 500 with its error message. Building **apps/pantry** showed validation failures need a 422 fragment with the notice inside the swapped HTML and any typed input preserved; the workaround returns 200 with a notice fragment, so the inline script also resets the add form and typed input is lost. Go's pantry instead sends an `X-Pantry-Error` header with a 422 fragment. `handle_form_with_request` (entry 29) fixed header-based negotiation, but the outcome type still has no status or header channel.
 - **Impact:** Fragment-swap apps cannot signal validation failure to the client script, so script-side state handling differs between success and failure paths.
 - **Suggested fix:** The form action should return an outcome carrying the status code and any extra headers alongside the body.
@@ -207,7 +207,7 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 
 ## 29. No router, path parameters, or form redirect in the shell package
 
-- **Status:** partly fixed in this repository; routing still manual
+- **Status:** fixed in this repository
 - **Evidence:** Building **apps/shelf** required matching `string.split(req.path, "/")` segment lists by hand for routes such as `/links/{id}` and `/go/{id}`, unwrapping `req.query` before `uri.parse_query`, and hand-rolling 302 responses because `ssr_shell.handle_form` can only answer 200 with a page or 500 with a message, never redirect-after-post. The redirect case is now covered by `ssr_shell.redirect`, used by shelf for create, delete, and outbound clicks. Building **apps/pantry** additionally needed fragment-versus-page negotiation on the `HX-Request` header, which `handle_form` could not express because its action sees only fields; `ssr_shell.handle_form_with_request` now passes the original request to the action for that case. Manual segment routing remains in both apps.
 - **Impact:** Every app with nested routes re-derives segment matching and id parsing, and post/redirect/get flows must read and parse the body manually instead of using the form handler.
 - **Suggested fix:** The shell package should gain a small route matcher with named segments and a form handler variant that answers with a redirect location.

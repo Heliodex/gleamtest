@@ -1,6 +1,5 @@
 //// The Gleam counterpart of the wt pantry example: a server-only shared pantry inventory. Form posts answer with just the items fragment when the request carries the `HX-Request` header (the inline script in the head sends it) and with the full page otherwise, so the same endpoints work with and without JavaScript.
 
-import gleam/http.{Get, Post}
 import gleam/http/request.{type Request}
 import gleam/int
 import gleam/json
@@ -8,7 +7,6 @@ import gleam/list
 import gleam/option.{type Option, Some}
 import gleam/result
 import gleam/string
-import gleam/uri
 import glite.{type Connection}
 import glite/decode as row
 import glite/error as glite_error
@@ -214,6 +212,7 @@ fn item_view(item: Item, search: String, low_only: Bool) -> Element(a) {
       [
         attribute.method("post"),
         attribute.action("/items/" <> int.to_string(item.id) <> "/adjust"),
+        attribute.data("target", "#pantry"),
       ],
       list.append(
         [
@@ -269,6 +268,7 @@ fn item_view(item: Item, search: String, low_only: Bool) -> Element(a) {
           [
             attribute.method("post"),
             attribute.action("/items/" <> int.to_string(item.id) <> "/delete"),
+            attribute.data("target", "#pantry"),
             attribute.data(
               "confirm",
               "Remove " <> item.name <> " from the pantry?",
@@ -411,7 +411,9 @@ fn page_view(
           [
             attribute.class("filters"),
             attribute.method("get"),
-            attribute.action("/"),
+            attribute.action("/items"),
+            attribute.data("fragment-search", "true"),
+            attribute.data("target", "#pantry"),
           ],
           [
             html.label([], [
@@ -454,6 +456,7 @@ fn page_view(
             attribute.class("add-form"),
             attribute.method("post"),
             attribute.action("/items"),
+            attribute.data("target", "#pantry"),
           ],
           [
             html.label([], [
@@ -529,60 +532,6 @@ fn page_css() -> String {
   )
 }
 
-// The whole client: intercept form submits and search typing, ask the server with the HX-Request header, and swap the answer into #pantry. Without JavaScript every form still posts normally and the server answers with the full page.
-fn swap_js() -> String {
-  string.join(
-    [
-      "let timer = null;",
-      "async function swap(url, options, form) {",
-      "  const pantry = document.getElementById('pantry');",
-      "  if (!pantry) return;",
-      "  try {",
-      "    const res = await fetch(url, Object.assign({}, options || {}, {",
-      "      headers: { 'HX-Request': 'true' }",
-      "    }));",
-      "    if (!res.ok) return;",
-      "    pantry.innerHTML = await res.text();",
-      "    if (form) form.reset();",
-      "  } catch (e) {",
-      "    return;",
-      "  }",
-      "}",
-      "function searchUrl() {",
-      "  const q = document.querySelector('input[name=\"q\"]').value;",
-      "  const f = document.querySelector('select[name=\"filter\"]').value;",
-      "  return '/items?q=' + encodeURIComponent(q) + '&filter=' + encodeURIComponent(f);",
-      "}",
-      "document.addEventListener('input', function (e) {",
-      "  if (e.target.name !== 'q') return;",
-      "  clearTimeout(timer);",
-      "  timer = setTimeout(function () { swap(searchUrl()); }, 250);",
-      "});",
-      "document.addEventListener('change', function (e) {",
-      "  if (e.target.name === 'filter') swap(searchUrl());",
-      "});",
-      "document.addEventListener('submit', function (e) {",
-      "  const form = e.target;",
-      "  if (form.dataset.confirm && !window.confirm(form.dataset.confirm)) {",
-      "    e.preventDefault();",
-      "    return;",
-      "  }",
-      "  e.preventDefault();",
-      "  if (form.classList.contains('filters')) {",
-      "    swap(searchUrl());",
-      "    return;",
-      "  }",
-      "  const options = {",
-      "    method: 'POST',",
-      "    body: new URLSearchParams(new FormData(form))",
-      "  };",
-      "  swap(form.action, options, form.classList.contains('add-form') ? form : null);",
-      "});",
-    ],
-    "\n",
-  )
-}
-
 fn full_page(
   items: List(Item),
   search: String,
@@ -591,16 +540,12 @@ fn full_page(
 ) -> String {
   ssr_shell.page_shell_with_head(
     "Pantry",
-    "",
+    "/styles.css",
     "",
     json.object([]),
     page_view(items, search, low_only, error),
-    [html.style([], page_css()), html.script([], swap_js())],
+    [html.style([], page_css()), ssr_shell.fragment_script_tag()],
   )
-}
-
-fn field_string(fields: List(#(String, String)), name: String) -> String {
-  list.key_find(fields, name) |> result.unwrap("")
 }
 
 /// Read an integer form field: blank or missing falls back, anything else must parse and sit between 0 and 9999.
@@ -609,7 +554,7 @@ fn field_quantity(
   name: String,
   fallback: Int,
 ) -> Result(Int, Nil) {
-  case string.trim(field_string(fields, name)) {
+  case string.trim(ssr_shell.field_value(fields, name, "")) {
     "" -> Ok(fallback)
     text ->
       case int.parse(text) {
@@ -623,18 +568,10 @@ fn field_quantity(
   }
 }
 
-/// Whether this request wants the fragment: any `HX-Request` header (the inline script always sends `true`; `curl` probes can too).
-fn is_hx_request(req: Request(HttpConnection)) -> Bool {
-  case request.get_header(req, "hx-request") {
-    Ok(_) -> True
-    Error(_) -> False
-  }
-}
-
 fn search_params(fields: List(#(String, String))) -> #(String, Bool) {
   #(
-    string.trim(field_string(fields, "q")),
-    field_string(fields, "filter") == "low",
+    string.trim(ssr_shell.field_value(fields, "q", "")),
+    ssr_shell.field_value(fields, "filter", "") == "low",
   )
 }
 
@@ -666,25 +603,29 @@ fn render_response(
 }
 
 fn handle_get_page(connection: Connection, req: Request(HttpConnection)) {
-  let query = option.unwrap(req.query, "")
-  let fields = case uri.parse_query(query) {
-    Ok(parsed) -> parsed
-    Error(_) -> []
-  }
+  let fields = ssr_shell.query_params(req)
   let #(search, low_only) = search_params(fields)
-  // /items always answers with the fragment; / answers with the fragment only to HX requests and the full page otherwise.
-  let is_hx = case req.path {
-    "/items" -> True
-    _ -> is_hx_request(req)
+  render_response(
+    connection,
+    ssr_shell.wants_fragment(req),
+    search,
+    low_only,
+    option.None,
+  )
+}
+
+fn form_outcome(is_hx: Bool, html: String) -> ssr_shell.FormOutcome {
+  case is_hx {
+    True -> ssr_shell.Fragment(html)
+    False -> ssr_shell.Page(html)
   }
-  render_response(connection, is_hx, search, low_only, option.None)
 }
 
 fn handle_add(connection: Connection, req: Request(HttpConnection)) {
-  ssr_shell.handle_form_with_request(req, fn(req, fields) {
-    let is_hx = is_hx_request(req)
-    let name = string.trim(field_string(fields, "name"))
-    let shelf = case string.trim(field_string(fields, "shelf")) {
+  ssr_shell.handle_form_outcome_with_request(req, fn(req, fields) {
+    let is_hx = ssr_shell.wants_fragment(req)
+    let name = string.trim(ssr_shell.field_value(fields, "name", ""))
+    let shelf = case string.trim(ssr_shell.field_value(fields, "shelf", "")) {
       "" -> "Other"
       trimmed -> trimmed
     }
@@ -692,19 +633,20 @@ fn handle_add(connection: Connection, req: Request(HttpConnection)) {
       field_quantity(fields, "quantity", 1),
       field_quantity(fields, "threshold", 1)
     {
-      Error(_), _ -> Error("Quantity must be a whole number between 0 and 9999")
+      Error(_), _ ->
+        Error(#(422, "Quantity must be a whole number between 0 and 9999"))
       _, Error(_) ->
-        Error("Threshold must be a whole number between 0 and 9999")
+        Error(#(422, "Threshold must be a whole number between 0 and 9999"))
       Ok(quantity), Ok(threshold) ->
         case name {
-          "" -> Error("Give the item a name")
+          "" -> Error(#(422, "Give the item a name"))
           _ ->
             case string.length(name) > max_name_length {
-              True -> Error("Keep the name under 80 characters")
+              True -> Error(#(422, "Keep the name under 80 characters"))
               False ->
                 result.map_error(
                   add_item(connection, name, shelf, quantity, threshold),
-                  fn(message) { "Could not add that item: " <> message },
+                  fn(message) { #(500, "Could not add that item: " <> message) },
                 )
                 |> result.map(fn(_) { Nil })
             }
@@ -712,9 +654,16 @@ fn handle_add(connection: Connection, req: Request(HttpConnection)) {
     }
     case outcome {
       Ok(Nil) ->
-        Ok(render_html_for_form(connection, is_hx, "", False, option.None))
-      Error(message) ->
-        Ok(render_html_for_form(connection, is_hx, "", False, Some(message)))
+        form_outcome(
+          is_hx,
+          render_html_for_form(connection, is_hx, "", False, option.None),
+        )
+      Error(#(status, message)) ->
+        ssr_shell.Failure(
+          status,
+          [#("X-Form-Error", "true")],
+          render_html_for_form(connection, is_hx, "", False, Some(message)),
+        )
     }
   })
 }
@@ -724,21 +673,37 @@ fn handle_adjust(
   req: Request(HttpConnection),
   id: Int,
 ) {
-  ssr_shell.handle_form_with_request(req, fn(req, fields) {
-    let is_hx = is_hx_request(req)
+  ssr_shell.handle_form_outcome_with_request(req, fn(req, fields) {
+    let is_hx = ssr_shell.wants_fragment(req)
     let #(search, low_only) = search_params(fields)
-    let outcome = case int.parse(string.trim(field_string(fields, "delta"))) {
+    let outcome = case
+      int.parse(string.trim(ssr_shell.field_value(fields, "delta", "")))
+    {
       Ok(delta) ->
         result.map_error(adjust_item(connection, id, delta), fn(message) {
-          "Could not update that item: " <> message
+          #(500, "Could not update that item: " <> message)
         })
-      Error(_) -> Error("That quantity change is not valid")
+      Error(_) -> Error(#(422, "That quantity change is not valid"))
     }
-    let error = case outcome {
-      Ok(Nil) -> option.None
-      Error(message) -> Some(message)
+    case outcome {
+      Ok(Nil) ->
+        form_outcome(
+          is_hx,
+          render_html_for_form(connection, is_hx, search, low_only, option.None),
+        )
+      Error(#(status, message)) ->
+        ssr_shell.Failure(
+          status,
+          [#("X-Form-Error", "true")],
+          render_html_for_form(
+            connection,
+            is_hx,
+            search,
+            low_only,
+            Some(message),
+          ),
+        )
     }
-    Ok(render_html_for_form(connection, is_hx, search, low_only, error))
   })
 }
 
@@ -747,18 +712,32 @@ fn handle_delete(
   req: Request(HttpConnection),
   id: Int,
 ) {
-  ssr_shell.handle_form_with_request(req, fn(req, fields) {
-    let is_hx = is_hx_request(req)
+  ssr_shell.handle_form_outcome_with_request(req, fn(req, fields) {
+    let is_hx = ssr_shell.wants_fragment(req)
     let #(search, low_only) = search_params(fields)
     let outcome =
       result.map_error(delete_item(connection, id), fn(message) {
-        "Could not remove that item: " <> message
+        #(500, "Could not remove that item: " <> message)
       })
-    let error = case outcome {
-      Ok(Nil) -> option.None
-      Error(message) -> Some(message)
+    case outcome {
+      Ok(Nil) ->
+        form_outcome(
+          is_hx,
+          render_html_for_form(connection, is_hx, search, low_only, option.None),
+        )
+      Error(#(status, message)) ->
+        ssr_shell.Failure(
+          status,
+          [#("X-Form-Error", "true")],
+          render_html_for_form(
+            connection,
+            is_hx,
+            search,
+            low_only,
+            Some(message),
+          ),
+        )
     }
-    Ok(render_html_for_form(connection, is_hx, search, low_only, error))
   })
 }
 
@@ -786,35 +765,40 @@ fn render_html_for_form(
   }
 }
 
-/// Parse `/items/{id}/adjust` and `/items/{id}/delete` by splitting the path; anything else is not an item action. There is no router in this stack, so the segments are matched by hand.
-fn item_action(path: String) -> Result(#(Int, String), Nil) {
-  case string.split(path, "/") {
-    ["", "items", id_text, action] ->
-      case action == "adjust" || action == "delete" {
-        True ->
-          case int.parse(id_text) {
-            Ok(id) -> Ok(#(id, action))
-            Error(_) -> Error(Nil)
-          }
-        False -> Error(Nil)
+fn routes(connection: Connection) -> List(ssr_shell.Route) {
+  [
+    ssr_shell.route("GET", "/", fn(req, _) { handle_get_page(connection, req) }),
+    ssr_shell.route("GET", "/items", fn(req, _) {
+      handle_get_page(connection, req)
+    }),
+    ssr_shell.route("GET", "/styles.css", fn(_, _) {
+      ssr_shell.string_response(200, ssr_shell.base_css(), [
+        #("Content-Type", "text/css; charset=utf-8"),
+      ])
+    }),
+    ssr_shell.route("GET", "/static/fragment-swap.js", fn(req, _) {
+      ssr_shell.serve_fragment_js(req)
+    }),
+    ssr_shell.route("POST", "/items", fn(req, _) { handle_add(connection, req) }),
+    ssr_shell.route("POST", "/items/{id}/adjust", fn(req, params) {
+      case ssr_shell.int_param(params, "id") {
+        Ok(id) -> handle_adjust(connection, req, id)
+        Error(_) -> ssr_shell.string_response(404, "Not found", [])
       }
-    _ -> Error(Nil)
-  }
+    }),
+    ssr_shell.route("POST", "/items/{id}/delete", fn(req, params) {
+      case ssr_shell.int_param(params, "id") {
+        Ok(id) -> handle_delete(connection, req, id)
+        Error(_) -> ssr_shell.string_response(404, "Not found", [])
+      }
+    }),
+  ]
 }
 
 fn handle_request(connection: Connection, req: Request(HttpConnection)) {
-  case req.method, req.path {
-    Get, "/" | Get, "" -> handle_get_page(connection, req)
-    Get, "/items" -> handle_get_page(connection, req)
-    Post, "/items" -> handle_add(connection, req)
-    Post, path ->
-      case item_action(path) {
-        Ok(#(id, "adjust")) -> handle_adjust(connection, req, id)
-        Ok(#(id, "delete")) -> handle_delete(connection, req, id)
-        _ -> ssr_shell.string_response(404, "Not found", [])
-      }
-    _, _ -> ssr_shell.string_response(404, "Not found", [])
-  }
+  ssr_shell.dispatch(routes(connection), req, fn(_) {
+    ssr_shell.string_response(404, "Not found", [])
+  })
 }
 
 pub fn main() {
