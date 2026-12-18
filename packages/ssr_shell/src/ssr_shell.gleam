@@ -75,7 +75,7 @@ pub fn page_shell(
   )
 }
 
-/// Like `page_shell`, with extra elements appended to the head, such as a meta refresh or an inline style or script. An empty `client_module` omits the hydration and module scripts, for server-only pages, and an empty `stylesheet_href` omits the stylesheet link.
+/// Like `page_shell`, with extra elements appended to the head, such as a meta refresh or an inline style or script. An empty `client_module` omits the hydration and module scripts, for server-only pages, and an empty `stylesheet_href` omits the stylesheet link. Scripts here run before the body is parsed, so they must not look up body elements at load time.
 pub fn page_shell_with_head(
   title: String,
   stylesheet_href: String,

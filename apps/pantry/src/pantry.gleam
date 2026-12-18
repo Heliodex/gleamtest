@@ -552,9 +552,10 @@ fn page_css() -> String {
 fn swap_js() -> String {
   string.join(
     [
-      "const pantry = document.getElementById('pantry');",
       "let timer = null;",
       "async function swap(url, options, form) {",
+      "  const pantry = document.getElementById('pantry');",
+      "  if (!pantry) return;",
       "  try {",
       "    const res = await fetch(url, Object.assign({}, options || {}, {",
       "      headers: { 'HX-Request': 'true' }",
