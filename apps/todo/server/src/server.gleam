@@ -1,10 +1,6 @@
 import gleam/http/request.{type Request}
-import gleam/int
 import gleam/io
 import gleam/result
-import gleam/string
-import gleam/time/calendar
-import gleam/time/timestamp
 import mist.{type Connection}
 import page
 import rpc_server
@@ -23,17 +19,6 @@ fn page_shell(model: page.Model) -> String {
   )
 }
 
-/// The current UTC date in `YYYY-MM-DD` form, so the shared view can mark overdue tasks without either target needing a clock.
-fn today_string() -> String {
-  let #(date, _) =
-    timestamp.system_time() |> timestamp.to_calendar(calendar.utc_offset)
-  string.pad_start(int.to_string(date.year), 4, "0")
-  <> "-"
-  <> string.pad_start(int.to_string(calendar.month_to_int(date.month)), 2, "0")
-  <> "-"
-  <> string.pad_start(int.to_string(date.day), 2, "0")
-}
-
 /// Convert a store result to the message form answered over RPC and by the form handler, so a database failure is reported once, in 1 place.
 fn to_result_message(
   outcome: todo_store.BoardResult,
@@ -47,22 +32,19 @@ fn handle_todo_form(
   today: String,
   action: fn(List(#(String, String))) -> Result(shared.Board, String),
 ) {
-  ssr_shell.handle_form(req, fn(fields) {
+  ssr_shell.handle_form_outcome_with_request(req, fn(_, fields) {
     case action(fields) {
-      Ok(board) -> Ok(page_shell(page.model_with_board(board, today)))
-      Error(message) -> Error("Failed to save: " <> message)
+      Ok(board) ->
+        ssr_shell.Page(page_shell(page.model_with_board(board, today)))
+      Error(message) ->
+        ssr_shell.Failure(500, [], "Failed to save: " <> message)
     }
   })
 }
 
-fn handle_request(
-  store: Store,
-  today: String,
-  routes,
-  req: Request(Connection),
-) {
-  case req.path {
-    "/" ->
+fn app_routes(store: Store, today: String) -> List(ssr_shell.Route) {
+  [
+    ssr_shell.route("GET", "/", fn(_, _) {
       case todo_store.snapshot(store) {
         Ok(board) ->
           ssr_shell.string_response(
@@ -77,8 +59,8 @@ fn handle_request(
             [],
           )
       }
-
-    "/todos/add" ->
+    }),
+    ssr_shell.route("POST", "/todos/add", fn(req, _) {
       handle_todo_form(req, today, fn(fields) {
         let request = page.add_todo_request_from_fields(fields)
         to_result_message(todo_store.add_todo(
@@ -90,8 +72,8 @@ fn handle_request(
           request.notes,
         ))
       })
-
-    "/todos/edit" ->
+    }),
+    ssr_shell.route("POST", "/todos/edit", fn(req, _) {
       handle_todo_form(req, today, fn(fields) {
         let request = page.edit_todo_request_from_fields(fields)
         to_result_message(todo_store.edit_todo(
@@ -103,24 +85,24 @@ fn handle_request(
           request.due,
         ))
       })
-
-    "/todos/toggle" ->
+    }),
+    ssr_shell.route("POST", "/todos/toggle", fn(req, _) {
       handle_todo_form(req, today, fn(fields) {
         to_result_message(todo_store.toggle_todo(
           store,
           page.field_int(fields, "id", -1),
         ))
       })
-
-    "/todos/delete" ->
+    }),
+    ssr_shell.route("POST", "/todos/delete", fn(req, _) {
       handle_todo_form(req, today, fn(fields) {
         to_result_message(todo_store.delete_todo(
           store,
           page.field_int(fields, "id", -1),
         ))
       })
-
-    "/todos/move" ->
+    }),
+    ssr_shell.route("POST", "/todos/move", fn(req, _) {
       handle_todo_form(req, today, fn(fields) {
         to_result_message(todo_store.move_todo(
           store,
@@ -128,42 +110,51 @@ fn handle_request(
           page.field_int(fields, "index", 0),
         ))
       })
-
-    "/projects/add" ->
+    }),
+    ssr_shell.route("POST", "/projects/add", fn(req, _) {
       handle_todo_form(req, today, fn(fields) {
         to_result_message(todo_store.add_project(
           store,
           page.add_project_request_from_fields(fields).name,
         ))
       })
-
-    "/projects/delete" ->
+    }),
+    ssr_shell.route("POST", "/projects/delete", fn(req, _) {
       handle_todo_form(req, today, fn(fields) {
         to_result_message(todo_store.delete_project(
           store,
           page.delete_project_request_from_fields(fields).id,
         ))
       })
-
-    "/styles.css" ->
+    }),
+    ssr_shell.route("GET", "/styles.css", fn(_, _) {
       ssr_shell.load_file("../client/static/styles.css", [
         #("Content-Type", "text/css; charset=utf-8"),
       ])
+    }),
+  ]
+}
 
-    _ ->
-      case rpc_server.dispatch(routes, req) {
-        Ok(response) -> response
-        Error(Nil) ->
-          ssr_shell.serve_module(req, "../client/build/dev/javascript/")
-      }
-  }
+fn handle_request(
+  store: Store,
+  today: String,
+  rpc_routes,
+  req: Request(Connection),
+) {
+  ssr_shell.dispatch(app_routes(store, today), req, fn(req) {
+    case rpc_server.dispatch(rpc_routes, req) {
+      Ok(response) -> response
+      Error(Nil) ->
+        ssr_shell.serve_module(req, "../client/build/dev/javascript/")
+    }
+  })
 }
 
 pub fn main() {
   io.println("Hello from server!")
 
   let store = todo_store.start()
-  let today = today_string()
+  let today = ssr_shell.today_string()
 
   // One line per endpoint, however many there are: the route list is the whole registry, and dispatch replaces the per-endpoint nested case this used to be.
   let routes = [
