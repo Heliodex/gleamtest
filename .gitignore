@@ -13,4 +13,5 @@ erl_crash.dump
 /apps/ticker/data/
 /apps/notes/data/
 /apps/shelf/data/
+/apps/pantry/data/
 /apps/*/build

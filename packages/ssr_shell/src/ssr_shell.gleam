@@ -147,6 +147,17 @@ pub fn handle_form(
   req: Request(Connection),
   action: fn(List(#(String, String))) -> Result(String, String),
 ) -> Response(ResponseData) {
+  handle_form_with_request(req, fn(_req, fields) { action(fields) })
+}
+
+/// Like `handle_form`, but the action also receives the request, so it can negotiate on headers, such as answering a fragment to HX-Request requests and the full page otherwise.
+pub fn handle_form_with_request(
+  req: Request(Connection),
+  action: fn(Request(Connection), List(#(String, String))) ->
+    Result(String, String),
+) -> Response(ResponseData) {
+  // The action receives the original request, because reading the body rebinds it to a BitArray body.
+  let original_req = req
   case req.method {
     Post ->
       case mist.read_body(req, 1_000_000) {
@@ -160,7 +171,7 @@ pub fn handle_form(
                 Ok(fields) -> fields
                 Error(_) -> []
               }
-              case action(fields) {
+              case action(original_req, fields) {
                 Ok(page_html) ->
                   string_response(200, page_html, [
                     #("Content-Type", "text/html"),

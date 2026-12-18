@@ -184,6 +184,13 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 - **Impact:** An Erlang server in this stack cannot make outbound HTTP calls with the fetch package, so server-to-server and webhook-style calls need another client or an FFI shim.
 - **Suggested fix:** An Erlang HTTP client should be provided, either in `gleam_fetch` or in `gleam_erlang`, with the same request shape.
 
+## 30. The form handler cannot express custom statuses or headers
+
+- **Status:** worked around in this repository; upstream shell behaviour still open
+- **Evidence:** `ssr_shell.handle_form` answers only 200 with the action's HTML or 500 with its error message. Building **apps/pantry** showed validation failures need a 422 fragment with the notice inside the swapped HTML and any typed input preserved; the workaround returns 200 with a notice fragment, so the inline script also resets the add form and typed input is lost. Go's pantry instead sends an `X-Pantry-Error` header with a 422 fragment. `handle_form_with_request` (entry 29) fixed header-based negotiation, but the outcome type still has no status or header channel.
+- **Impact:** Fragment-swap apps cannot signal validation failure to the client script, so script-side state handling differs between success and failure paths.
+- **Suggested fix:** The form action should return an outcome carrying the status code and any extra headers alongside the body.
+
 ## 27. Mist body limits only fire on the Content-Length header
 
 - **Status:** worked around in this repository; upstream behaviour still open
@@ -194,13 +201,13 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 ## 28. Two Gleam syntax forms mislead on first use
 
 - **Status:** open, minor
-- **Evidence:** Building **apps/notes** hit 2 pitfalls. A module constant used as a case pattern literal instead binds a fresh variable, making later clauses unreachable without any warning at the pattern. A `panic as "message" <> suffix` line parses the panic as only the literal, leaving the concatenation unreachable, so the braced block form is required.
+- **Evidence:** Building **apps/notes** hit 2 pitfalls. A module constant used as a case pattern literal instead binds a fresh variable, making later clauses unreachable without any warning at the pattern. A `panic as "message" <> suffix` line parses the panic as only the literal, leaving the concatenation unreachable, so the braced block form is required. Building **apps/pantry** hit 3 more gaps of the same kind: there are no multiline string literals, so CSS and JavaScript constants must be built by joining lines; a case clause body cannot start with `let` on the line after the arrow and needs a braced block; and a list spread is only allowed as the final element, so mid-list splices need `list.append`.
 - **Impact:** Both forms compile or appear to compile while doing something other than intended, and the compiler does not flag either.
 - **Suggested fix:** The compiler should warn when a case pattern variable shadows a module constant, and the tour should show the braced panic form for composed messages.
 
 ## 29. No router, path parameters, or form redirect in the shell package
 
 - **Status:** partly fixed in this repository; routing still manual
-- **Evidence:** Building **apps/shelf** required matching `string.split(req.path, "/")` segment lists by hand for routes such as `/links/{id}` and `/go/{id}`, unwrapping `req.query` before `uri.parse_query`, and hand-rolling 302 responses because `ssr_shell.handle_form` can only answer 200 with a page or 500 with a message, never redirect-after-post. The redirect case is now covered by `ssr_shell.redirect`, used by shelf for create, delete, and outbound clicks.
+- **Evidence:** Building **apps/shelf** required matching `string.split(req.path, "/")` segment lists by hand for routes such as `/links/{id}` and `/go/{id}`, unwrapping `req.query` before `uri.parse_query`, and hand-rolling 302 responses because `ssr_shell.handle_form` can only answer 200 with a page or 500 with a message, never redirect-after-post. The redirect case is now covered by `ssr_shell.redirect`, used by shelf for create, delete, and outbound clicks. Building **apps/pantry** additionally needed fragment-versus-page negotiation on the `HX-Request` header, which `handle_form` could not express because its action sees only fields; `ssr_shell.handle_form_with_request` now passes the original request to the action for that case. Manual segment routing remains in both apps.
 - **Impact:** Every app with nested routes re-derives segment matching and id parsing, and post/redirect/get flows must read and parse the body manually instead of using the form handler.
 - **Suggested fix:** The shell package should gain a small route matcher with named segments and a form handler variant that answers with a redirect location.
