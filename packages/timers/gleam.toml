@@ -1,0 +1,8 @@
+name = "timers"
+version = "0.1.0"
+target = "javascript"
+description = "Browser timers for Gleam clients: intervals, timeouts, and a Lustre every-effect"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.3 and < 2.0.0"
+lustre = ">= 5.8.0 and < 6.0.0"

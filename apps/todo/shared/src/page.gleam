@@ -109,6 +109,8 @@ pub type Message {
   UserChangedStatusFilter(String)
   UserChangedSortOrder(String)
   BoardReturned(Result(Board, RpcError))
+  /// A polling tick from the client's interval effect, asking for a fresh board.
+  UserPolled
   /// A `requestAnimationFrame` tick, carrying its timestamp in milliseconds.
   AnimationFrame(Float)
   /// Pointer pressed on a todo's drag handle, at this clientY.

@@ -16,8 +16,8 @@ import page.{
   type Drag, type Message, type Model, type Motion, type Slot, AnimationFrame,
   BoardReturned, Drag, DragMeasured, Model, Motion, NudgeMeasured, PointerMoved,
   PointerReleased, Slot, UserChangedSortOrder, UserChangedStatusFilter,
-  UserNudgedHandle, UserPressedHandle, UserSelectedProject, UserSubmittedAddForm,
-  UserSubmittedAddProjectForm, UserSubmittedDeleteForm,
+  UserNudgedHandle, UserPolled, UserPressedHandle, UserSelectedProject,
+  UserSubmittedAddForm, UserSubmittedAddProjectForm, UserSubmittedDeleteForm,
   UserSubmittedDeleteProjectForm, UserSubmittedEditForm, UserSubmittedToggleForm,
   UserTypedSearch, UserTypedTitle,
 }
@@ -32,6 +32,7 @@ import shared.{
   MoveTodoRequest, ToggleTodoRequest,
 }
 import spring.{type Spring}
+import timers
 
 pub fn main() {
   let app = lustre.application(init, update, page.view)
@@ -64,13 +65,19 @@ fn initial_model_from_page() -> Model {
 // UPDATE ----------------------------------------------------------------------
 
 fn init(model: Model) -> #(Model, Effect(Message)) {
-  // No window-level listeners to install: while a drag is active the root element carries pointer handlers (see `page.view`), and the handle press that starts a drag is a Lustre handler too.
-  #(model, effect.none())
+  // No window-level listeners to install beyond polling: while a drag is active the root element carries pointer handlers (see `page.view`), and the handle press that starts a drag is a Lustre handler too.
+  #(model, timers.every(5000, UserPolled))
 }
 
 fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
   case message {
     UserTypedTitle(text) -> #(Model(..model, draft: text), effect.none())
+
+    UserPolled ->
+      case model.busy, model.motion.drag {
+        False, None -> #(model, call_list())
+        _, _ -> #(model, effect.none())
+      }
 
     UserSubmittedAddForm(fields) ->
       case model.busy {
@@ -577,6 +584,16 @@ fn validated_selected_project(
       }
     None -> None
   }
+}
+
+fn call_list() -> Effect(Message) {
+  effect.from(fn(dispatch) {
+    let _ =
+      rpc_client.invoke(shared.list_todos_func(), shared.ListTodosRequest)
+      |> promise.map(fn(result) { dispatch(BoardReturned(result)) })
+
+    Nil
+  })
 }
 
 fn call_add(request: AddTodoRequest) -> Effect(Message) {

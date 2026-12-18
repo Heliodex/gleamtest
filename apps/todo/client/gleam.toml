@@ -5,10 +5,11 @@ target = "javascript"
 [dependencies]
 shared = { path = "../shared" }
 remote_client = { path = "../../../packages/remote_client" }
+timers = { path = "../../../packages/timers" }
 springs = { path = "../../../packages/springs" }
 gleam_stdlib = ">= 1.0.3 and < 2.0.0"
 gleam_http = ">= 4.3.0 and < 5.0.0"
-gleam_fetch = ">= 1.4.0 and < 2.0.0"
+gleam_fetch = ">= 1.4.0 and < 1.5.0"
 gleam_javascript = ">= 1.0.0 and < 2.0.0"
 gleam_json = ">= 3.0.0 and < 4.0.0"
 lustre = ">= 5.8.0 and < 6.0.0"
