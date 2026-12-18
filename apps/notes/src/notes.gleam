@@ -3,19 +3,15 @@
 import gleam/bit_array
 import gleam/http.{Get, Post}
 import gleam/http/request.{type Request}
-import gleam/int
 import gleam/json
 import gleam/result
 import gleam/string
-import gleam/time/calendar
-import gleam/time/timestamp
 import glite.{type Connection, Database, RolledBack}
-import glite/config
 import glite/decode as row
 import glite/error as glite_error
 import glite/tx
 import mist.{type Connection as HttpConnection}
-import simplifile
+import sqlite_actor
 import ssr_shell
 
 const db_path = "data/notes.db"
@@ -33,33 +29,18 @@ pub type Note {
 
 /// Create the schema if needed: a fresh database gets the table and `user_version` 1, while a version 1 database keeps its notes and only has the table creation repeated harmlessly. Any other version panics, because a server must not guess at a schema it does not understand.
 pub fn migrate(connection: Connection) -> Nil {
-  case glite.user_version(connection) {
-    Ok(0) -> {
-      create_schema(connection)
-      let assert Ok(_) = glite.set_user_version(connection, schema_version)
-        as "notes: could not set schema version"
-      Nil
-    }
-    Ok(1) -> create_schema(connection)
-    Ok(version) ->
-      panic as { "notes: unsupported schema version " <> int.to_string(version) }
-    Error(error) ->
-      panic as { "notes: could not read schema version: " <> db_error(error) }
-  }
+  let assert Ok(_) =
+    sqlite_actor.migrate(connection, [#(schema_version, schema_sql())])
+    as "notes: migration failed"
+  Nil
 }
 
-fn create_schema(connection: Connection) -> Nil {
-  let assert Ok(_) =
-    glite.exec_script(
-      connection,
-      "CREATE TABLE IF NOT EXISTS notes (
-         id INTEGER PRIMARY KEY AUTOINCREMENT,
-         body TEXT NOT NULL,
-         created_at TEXT NOT NULL
-       );",
-    )
-    as "notes: could not create schema"
-  Nil
+fn schema_sql() -> String {
+  "CREATE TABLE IF NOT EXISTS notes (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     body TEXT NOT NULL,
+     created_at TEXT NOT NULL
+   );"
 }
 
 fn db_error(error: glite_error.Error) -> String {
@@ -121,11 +102,6 @@ pub fn add_note(
   }
 }
 
-/// The current time as an RFC 3339 string in UTC, for storing with a new note.
-fn now_rfc3339() -> String {
-  timestamp.system_time() |> timestamp.to_rfc3339(calendar.utc_offset)
-}
-
 fn note_to_json(note: Note) -> json.Json {
   json.object([
     #("id", json.int(note.id)),
@@ -161,7 +137,7 @@ fn handle_post_note(connection: Connection, req: Request(HttpConnection)) {
               case string.trim(raw) {
                 "" -> text_response(400, "note is empty")
                 body ->
-                  case add_note(connection, body, now_rfc3339()) {
+                  case add_note(connection, body, ssr_shell.now_rfc3339()) {
                     Ok(note) -> json_response(201, note_to_json(note))
                     Error(message) ->
                       text_response(500, "save note: " <> message)
@@ -198,9 +174,7 @@ fn handle_request(connection: Connection, req: Request(HttpConnection)) {
 }
 
 pub fn main() {
-  let assert Ok(_) = simplifile.create_directory_all("data")
-    as "notes: could not create data directory"
-  let assert Ok(connection) = glite.connect(config.new(db_path))
+  let assert Ok(connection) = sqlite_actor.connect_file(db_path)
     as "notes: could not open database"
   migrate(connection)
   ssr_shell.serve(4102, fn(req) { handle_request(connection, req) })

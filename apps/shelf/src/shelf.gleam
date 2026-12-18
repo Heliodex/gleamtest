@@ -9,11 +9,8 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
-import gleam/time/calendar
-import gleam/time/timestamp
 import gleam/uri
 import glite.{type Connection, Database, RolledBack}
-import glite/config
 import glite/decode as row
 import glite/error as glite_error
 import glite/tx
@@ -21,7 +18,7 @@ import lustre/attribute
 import lustre/element.{type Element}
 import lustre/element/html
 import mist.{type Connection as HttpConnection}
-import simplifile
+import sqlite_actor
 import ssr_shell
 
 const db_path = "data/shelf.db"
@@ -65,54 +62,33 @@ fn db_error(error: glite_error.Error) -> String {
   glite_error.describe(error)
 }
 
-/// Create the schema if needed: a fresh database gets the tables and `user_version` 1, while a version 1 database keeps its links and only has the table creation repeated harmlessly. Any other version panics, because a server must not guess at a schema it does not understand.
 pub fn migrate(connection: Connection) -> Nil {
-  case glite.user_version(connection) {
-    Ok(0) -> {
-      create_schema(connection)
-      let assert Ok(_) = glite.set_user_version(connection, schema_version)
-        as "shelf: could not set schema version"
-      Nil
-    }
-    Ok(1) -> create_schema(connection)
-    Ok(version) ->
-      panic as { "shelf: unsupported schema version " <> int.to_string(version) }
-    Error(error) ->
-      panic as { "shelf: could not read schema version: " <> db_error(error) }
-  }
-}
-
-fn create_schema(connection: Connection) -> Nil {
   let assert Ok(_) =
-    glite.exec_script(
-      connection,
-      "CREATE TABLE IF NOT EXISTS links (
-         id INTEGER PRIMARY KEY AUTOINCREMENT,
-         url TEXT NOT NULL,
-         title TEXT NOT NULL,
-         description TEXT NOT NULL DEFAULT '',
-         created_at TEXT NOT NULL
-       );
-       CREATE TABLE IF NOT EXISTS tags (
-         link_id INTEGER NOT NULL REFERENCES links(id) ON DELETE CASCADE,
-         tag TEXT NOT NULL,
-         PRIMARY KEY (link_id, tag)
-       );
-       CREATE TABLE IF NOT EXISTS clicks (
-         id INTEGER PRIMARY KEY AUTOINCREMENT,
-         link_id INTEGER NOT NULL REFERENCES links(id) ON DELETE CASCADE,
-         clicked_at TEXT NOT NULL
-       );
-       CREATE INDEX IF NOT EXISTS tags_tag_idx ON tags(tag);
-       CREATE INDEX IF NOT EXISTS clicks_link_idx ON clicks(link_id, clicked_at);",
-    )
-    as "shelf: could not create schema"
+    sqlite_actor.migrate(connection, [#(schema_version, schema_sql())])
+    as "shelf: migration failed"
   Nil
 }
 
-/// The current time as an RFC 3339 string in UTC, for storing with a new link or click.
-fn now_rfc3339() -> String {
-  timestamp.system_time() |> timestamp.to_rfc3339(calendar.utc_offset)
+fn schema_sql() -> String {
+  "CREATE TABLE IF NOT EXISTS links (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     url TEXT NOT NULL,
+     title TEXT NOT NULL,
+     description TEXT NOT NULL DEFAULT '',
+     created_at TEXT NOT NULL
+   );
+   CREATE TABLE IF NOT EXISTS tags (
+     link_id INTEGER NOT NULL REFERENCES links(id) ON DELETE CASCADE,
+     tag TEXT NOT NULL,
+     PRIMARY KEY (link_id, tag)
+   );
+   CREATE TABLE IF NOT EXISTS clicks (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     link_id INTEGER NOT NULL REFERENCES links(id) ON DELETE CASCADE,
+     clicked_at TEXT NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS tags_tag_idx ON tags(tag);
+   CREATE INDEX IF NOT EXISTS clicks_link_idx ON clicks(link_id, clicked_at);"
 }
 
 /// Normalise 1 tag: trim it, lowercase it, and strip a leading `#`.
@@ -290,7 +266,7 @@ pub fn create_link(
   description: String,
   tags: List(String),
 ) -> Result(LinkCard, String) {
-  let created_at = now_rfc3339()
+  let created_at = ssr_shell.now_rfc3339()
   let tags = normalise_tags(tags)
   let outcome =
     glite.transaction(connection, glite.Immediate, fn(tx) {
@@ -1057,7 +1033,7 @@ fn handle_go(connection: Connection, id: Int) {
     Error(error) -> text_response(500, "load link: " <> db_error(error))
     Ok(None) -> text_response(404, "Not found")
     Ok(Some(url)) ->
-      case record_click(connection, id, now_rfc3339()) {
+      case record_click(connection, id, ssr_shell.now_rfc3339()) {
         Ok(True) -> ssr_shell.redirect(url)
         Ok(False) -> text_response(404, "Not found")
         Error(message) -> text_response(500, "record click: " <> message)
@@ -1138,9 +1114,7 @@ fn handle_request(connection: Connection, req: Request(HttpConnection)) {
 }
 
 pub fn main() {
-  let assert Ok(_) = simplifile.create_directory_all("data")
-    as "shelf: could not create data directory"
-  let assert Ok(connection) = glite.connect(config.new(db_path))
+  let assert Ok(connection) = sqlite_actor.connect_file(db_path)
     as "shelf: could not open database"
   migrate(connection)
   let assert Ok(_) = seed(connection) as "shelf: could not seed database"

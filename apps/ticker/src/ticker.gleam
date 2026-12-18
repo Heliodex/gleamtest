@@ -10,10 +10,7 @@ import gleam/io
 import gleam/json
 import gleam/list
 import gleam/result
-import gleam/time/calendar
-import gleam/time/timestamp
 import glite.{type Connection, Database, RolledBack}
-import glite/config
 import glite/decode as row
 import glite/error as glite_error
 import glite/tx
@@ -21,7 +18,7 @@ import http_client
 import lustre/attribute
 import lustre/element/html
 import mist.{type Connection as MistConnection}
-import simplifile
+import sqlite_actor
 import ssr_shell
 
 const port = 4103
@@ -52,21 +49,9 @@ pub fn level_for_slot(slot: Int) -> String {
 }
 
 pub fn migrate(connection: Connection) -> Result(Nil, String) {
-  case glite.user_version(connection) {
-    Error(error) -> Error(db_error(error))
-    Ok(version) ->
-      case version {
-        0 -> {
-          use _ <- result.try(result.map_error(
-            glite.exec_script(connection, schema_sql()),
-            db_error,
-          ))
-          result.map_error(glite.set_user_version(connection, 1), db_error)
-        }
-        1 -> Ok(Nil)
-        _ -> Error("unsupported schema version " <> int.to_string(version))
-      }
-  }
+  result.map(sqlite_actor.migrate(connection, [#(1, schema_sql())]), fn(_) {
+    Nil
+  })
 }
 
 fn schema_sql() -> String {
@@ -197,14 +182,11 @@ pub fn job_counts(connection: Connection) -> Result(#(Int, Int), String) {
 }
 
 fn now_slot_and_at() -> #(Int, String) {
-  let now = timestamp.system_time()
-  let #(seconds, _) = timestamp.to_unix_seconds_and_nanoseconds(now)
-  let slot = case int.divide(seconds, slot_seconds) {
+  let slot = case int.divide(ssr_shell.unix_seconds(), slot_seconds) {
     Ok(value) -> value
     Error(_) -> 0
   }
-  let at = timestamp.to_rfc3339(now, calendar.utc_offset)
-  #(slot, at)
+  #(slot, ssr_shell.now_rfc3339())
 }
 
 fn deliver_job(slot: Int) -> Nil {
@@ -343,8 +325,7 @@ fn handle_job_beat(connection: Connection, req: Request(MistConnection)) {
 
 pub fn main() {
   io.println("Hello from ticker!")
-  let _ = simplifile.create_directory_all("data")
-  let assert Ok(connection) = glite.connect(config.new("data/ticker.db"))
+  let assert Ok(connection) = sqlite_actor.connect_file("data/ticker.db")
   let assert Ok(_) = migrate(connection)
   // Unlinked, so a delivery failure in the loop cannot take the server down with it.
   let _pid = process.spawn_unlinked(fn() { tick_loop(connection) })

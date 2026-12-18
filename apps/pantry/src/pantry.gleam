@@ -10,14 +10,13 @@ import gleam/result
 import gleam/string
 import gleam/uri
 import glite.{type Connection}
-import glite/config
 import glite/decode as row
 import glite/error as glite_error
 import lustre/attribute
 import lustre/element.{type Element}
 import lustre/element/html
 import mist.{type Connection as HttpConnection}
-import simplifile
+import sqlite_actor
 import ssr_shell
 
 const db_path = "data/pantry.db"
@@ -35,39 +34,21 @@ pub type Item {
   Item(id: Int, name: String, shelf: String, quantity: Int, threshold: Int)
 }
 
-/// Create the schema if needed: a fresh database gets the table and `user_version` 1, while a version 1 database keeps its items and only has the table creation repeated harmlessly. Any other version panics, because a server must not guess at a schema it does not understand.
 pub fn migrate(connection: Connection) -> Nil {
-  case glite.user_version(connection) {
-    Ok(0) -> {
-      create_schema(connection)
-      let assert Ok(_) = glite.set_user_version(connection, schema_version)
-        as "pantry: could not set schema version"
-      Nil
-    }
-    Ok(1) -> create_schema(connection)
-    Ok(version) ->
-      panic as {
-        "pantry: unsupported schema version " <> int.to_string(version)
-      }
-    Error(error) ->
-      panic as { "pantry: could not read schema version: " <> db_error(error) }
-  }
+  let assert Ok(_) =
+    sqlite_actor.migrate(connection, [#(schema_version, schema_sql())])
+    as "pantry: migration failed"
+  Nil
 }
 
-fn create_schema(connection: Connection) -> Nil {
-  let assert Ok(_) =
-    glite.exec_script(
-      connection,
-      "CREATE TABLE IF NOT EXISTS items (
-         id INTEGER PRIMARY KEY AUTOINCREMENT,
-         name TEXT NOT NULL,
-         shelf TEXT NOT NULL,
-         quantity INTEGER NOT NULL,
-         threshold INTEGER NOT NULL
-       );",
-    )
-    as "pantry: could not create schema"
-  Nil
+fn schema_sql() -> String {
+  "CREATE TABLE IF NOT EXISTS items (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     name TEXT NOT NULL,
+     shelf TEXT NOT NULL,
+     quantity INTEGER NOT NULL,
+     threshold INTEGER NOT NULL
+   );"
 }
 
 fn db_error(error: glite_error.Error) -> String {
@@ -837,9 +818,7 @@ fn handle_request(connection: Connection, req: Request(HttpConnection)) {
 }
 
 pub fn main() {
-  let assert Ok(_) = simplifile.create_directory_all("data")
-    as "pantry: could not create data directory"
-  let assert Ok(connection) = glite.connect(config.new(db_path))
+  let assert Ok(connection) = sqlite_actor.connect_file(db_path)
     as "pantry: could not open database"
   migrate(connection)
   let assert Ok(_) = seed_if_empty(connection) as "pantry: could not seed items"
