@@ -179,8 +179,8 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 
 ## 26. gleam_fetch has no Erlang implementation
 
-- **Status:** worked around in this repository
-- **Evidence:** Building **apps/ticker** on the Erlang target failed because `gleam_fetch` declares a JavaScript target, and `gleam_erlang` provides no HTTP client module. The wt ticker delivers jobs by calling its own endpoint over loopback HTTP; the Gleam counterpart delivers in-process instead, while keeping the `/jobs/beat` endpoint for external delivery.
+- **Status:** fixed in this repository by the http_client package
+- **Evidence:** Building **apps/ticker** on the Erlang target failed because `gleam_fetch` declares a JavaScript target, and `gleam_erlang` provides no HTTP client module. The wt ticker delivers jobs by calling its own endpoint over loopback HTTP; the Gleam counterpart initially delivered in-process instead, while keeping the `/jobs/beat` endpoint for external delivery. **packages/http_client** now provides an Erlang client over OTP `httpc`, and ticker delivery uses it. Two `httpc` quirks were needed along the way: timeouts belong in the HTTP-options argument, and an IPv6 loopback URL needs the `inet6` socket option because Mist binds IPv6 only.
 - **Impact:** An Erlang server in this stack cannot make outbound HTTP calls with the fetch package, so server-to-server and webhook-style calls need another client or an FFI shim.
 - **Suggested fix:** An Erlang HTTP client should be provided, either in `gleam_fetch` or in `gleam_erlang`, with the same request shape.
 

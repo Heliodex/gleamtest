@@ -1,4 +1,4 @@
-//// The Gleam counterpart of the wt ticker example: a beat is recorded every 2 seconds (10 seconds in the wt original, shortened so the behaviour is visible without waiting), each beat enqueues a durable job, and the job is then delivered in-process. The wt supervisor provides the schedule and the job queue; here a spawned process and SQLite tables provide both. The /jobs/beat endpoint remains available for external delivery.
+//// The Gleam counterpart of the wt ticker example: a beat is recorded every 2 seconds (10 seconds in the wt original, shortened so the behaviour is visible without waiting), each beat enqueues a durable job, and the job is delivered by calling this app's own /jobs/beat endpoint over loopback HTTP. The wt supervisor provides the schedule and the job queue; here a spawned process and SQLite tables provide both.
 
 import gleam/bit_array
 import gleam/dynamic/decode
@@ -17,6 +17,7 @@ import glite/config
 import glite/decode as row
 import glite/error as glite_error
 import glite/tx
+import http_client
 import lustre/attribute
 import lustre/element/html
 import mist.{type Connection as MistConnection}
@@ -206,10 +207,14 @@ fn now_slot_and_at() -> #(Int, String) {
   #(slot, at)
 }
 
-fn deliver_job(connection: Connection, slot: Int) -> Nil {
-  // Delivery is in-process here: gleam_fetch is JavaScript-only, so the Erlang server has no HTTP client for a loopback self-call. The /jobs/beat endpoint remains for external delivery.
-  case complete_job(connection, slot) {
-    Ok(_) -> io.println("ticker job beat " <> int.to_string(slot))
+fn deliver_job(slot: Int) -> Nil {
+  let body = json.object([#("slot", json.int(slot))]) |> json.to_string
+  // The bracketed IPv6 loopback, because Mist binds IPv6 loopback here while httpc defaults to IPv4.
+  let url = "http://[::1]:" <> int.to_string(port) <> "/jobs/beat"
+  case http_client.post_json(url, body) {
+    Ok(http_client.Response(status: 204, ..)) -> Nil
+    Ok(http_client.Response(status:, ..)) ->
+      io.println("ticker job beat failed with status " <> int.to_string(status))
     Error(message) -> io.println("ticker job beat failed: " <> message)
   }
   Nil
@@ -219,7 +224,7 @@ fn tick_loop(connection: Connection) -> Nil {
   process.sleep(slot_seconds * 1000)
   let #(slot, at) = now_slot_and_at()
   case enqueue_beat(connection, slot, at) {
-    Ok(_) -> deliver_job(connection, slot)
+    Ok(_) -> deliver_job(slot)
     Error(message) -> io.println("ticker enqueue failed: " <> message)
   }
   tick_loop(connection)
@@ -341,6 +346,7 @@ pub fn main() {
   let _ = simplifile.create_directory_all("data")
   let assert Ok(connection) = glite.connect(config.new("data/ticker.db"))
   let assert Ok(_) = migrate(connection)
-  let _pid = process.spawn(fn() { tick_loop(connection) })
+  // Unlinked, so a delivery failure in the loop cannot take the server down with it.
+  let _pid = process.spawn_unlinked(fn() { tick_loop(connection) })
   ssr_shell.serve(port, fn(req) { handler(connection, req) })
 }

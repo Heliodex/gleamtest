@@ -1,0 +1,6 @@
+name = "http_client"
+version = "0.1.0"
+description = "A minimal Erlang HTTP client over OTP httpc, for server-to-server calls from Gleam servers"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.3 and < 2.0.0"
