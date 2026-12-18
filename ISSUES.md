@@ -176,3 +176,10 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 - **Evidence:** Building **apps/hello** resolved gleam_http to a newer permitted version than the version locked by **apps/todo/server**, and `Request.query` had changed from `String` to `Option(String)` between them. The earlier `gleam_fetch` pin below 1.5 in **packages/remote_client** was needed for the same reason.
 - **Impact:** Identical constraint strings produce different dependency versions in sibling packages, so code that compiles in 1 app fails in another, and fixes must be rediscovered per app.
 - **Suggested fix:** Sibling package constraints should be pinned to the range already proven by the oldest app, or a single workspace lock should be adopted if the tooling gains one.
+
+## 26. gleam_fetch has no Erlang implementation
+
+- **Status:** worked around in this repository
+- **Evidence:** Building **apps/ticker** on the Erlang target failed because `gleam_fetch` declares a JavaScript target, and `gleam_erlang` provides no HTTP client module. The wt ticker delivers jobs by calling its own endpoint over loopback HTTP; the Gleam counterpart delivers in-process instead, while keeping the `/jobs/beat` endpoint for external delivery.
+- **Impact:** An Erlang server in this stack cannot make outbound HTTP calls with the fetch package, so server-to-server and webhook-style calls need another client or an FFI shim.
+- **Suggested fix:** An Erlang HTTP client should be provided, either in `gleam_fetch` or in `gleam_erlang`, with the same request shape.

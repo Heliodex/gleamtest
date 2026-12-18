@@ -1,0 +1,346 @@
+//// The Gleam counterpart of the wt ticker example: a beat is recorded every 2 seconds (10 seconds in the wt original, shortened so the behaviour is visible without waiting), each beat enqueues a durable job, and the job is then delivered in-process. The wt supervisor provides the schedule and the job queue; here a spawned process and SQLite tables provide both. The /jobs/beat endpoint remains available for external delivery.
+
+import gleam/bit_array
+import gleam/dynamic/decode
+import gleam/erlang/process
+import gleam/http.{Post}
+import gleam/http/request.{type Request}
+import gleam/int
+import gleam/io
+import gleam/json
+import gleam/list
+import gleam/result
+import gleam/time/calendar
+import gleam/time/timestamp
+import glite.{type Connection, Database, RolledBack}
+import glite/config
+import glite/decode as row
+import glite/error as glite_error
+import glite/tx
+import lustre/attribute
+import lustre/element/html
+import mist.{type Connection as MistConnection}
+import simplifile
+import ssr_shell
+
+const port = 4103
+
+const slot_seconds = 2
+
+pub type Beat {
+  Beat(slot: Int, at: String, level: String)
+}
+
+pub type Job {
+  Job(id: Int, slot: Int, status: String, attempts: Int)
+}
+
+fn db_error(error: glite_error.Error) -> String {
+  glite_error.describe(error)
+}
+
+pub fn level_for_slot(slot: Int) -> String {
+  case int.modulo(slot, 6) {
+    Ok(0) -> "TRACE"
+    Ok(1) -> "DEBUG"
+    Ok(2) -> "INFO"
+    Ok(3) -> "WARN"
+    Ok(4) -> "ERROR"
+    _ -> "FATAL"
+  }
+}
+
+pub fn migrate(connection: Connection) -> Result(Nil, String) {
+  case glite.user_version(connection) {
+    Error(error) -> Error(db_error(error))
+    Ok(version) ->
+      case version {
+        0 -> {
+          use _ <- result.try(result.map_error(
+            glite.exec_script(connection, schema_sql()),
+            db_error,
+          ))
+          result.map_error(glite.set_user_version(connection, 1), db_error)
+        }
+        1 -> Ok(Nil)
+        _ -> Error("unsupported schema version " <> int.to_string(version))
+      }
+  }
+}
+
+fn schema_sql() -> String {
+  "CREATE TABLE IF NOT EXISTS beats (
+     slot INTEGER PRIMARY KEY,
+     at TEXT NOT NULL,
+     level TEXT NOT NULL
+   );
+   CREATE TABLE IF NOT EXISTS jobs (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     slot INTEGER NOT NULL UNIQUE,
+     path TEXT NOT NULL,
+     body TEXT NOT NULL,
+     status TEXT NOT NULL DEFAULT 'pending',
+     attempts INTEGER NOT NULL DEFAULT 0,
+     created_at TEXT NOT NULL
+   );"
+}
+
+/// Record the beat for `slot` and enqueue its job if the slot has not been seen, in 1 transaction. Returns whether the job was created.
+pub fn enqueue_beat(
+  connection: Connection,
+  slot: Int,
+  at: String,
+) -> Result(Bool, String) {
+  let body = json.object([#("slot", json.int(slot))]) |> json.to_string
+  let outcome =
+    glite.transaction(connection, glite.Immediate, fn(tx) {
+      use changed <- result.try(result.map_error(
+        tx.exec(
+          tx,
+          "INSERT OR IGNORE INTO beats (slot, at, level) VALUES (?, ?, ?)",
+          [
+            glite.int(slot),
+            glite.text(at),
+            glite.text(level_for_slot(slot)),
+          ],
+        ),
+        db_error,
+      ))
+      use _ <- result.try(result.map_error(
+        tx.exec(
+          tx,
+          "INSERT OR IGNORE INTO jobs (slot, path, body, created_at) VALUES (?, '/jobs/beat', ?, ?)",
+          [
+            glite.int(slot),
+            glite.text(body),
+            glite.text(at),
+          ],
+        ),
+        db_error,
+      ))
+      Ok(changed == 1)
+    })
+  case outcome {
+    Ok(created) -> Ok(created)
+    Error(RolledBack(message)) -> Error(message)
+    Error(Database(error)) -> Error(db_error(error))
+  }
+}
+
+/// Mark the job for `slot` delivered, counting the attempt.
+pub fn complete_job(connection: Connection, slot: Int) -> Result(Nil, String) {
+  case
+    glite.exec(
+      connection,
+      "UPDATE jobs SET status = 'done', attempts = attempts + 1 WHERE slot = ?",
+      [glite.int(slot)],
+    )
+  {
+    Ok(_) -> Ok(Nil)
+    Error(error) -> Error(db_error(error))
+  }
+}
+
+pub fn list_beats(connection: Connection) -> Result(List(Beat), String) {
+  let beat_decoder = {
+    use slot <- row.element(0, row.int)
+    use at <- row.element(1, row.text)
+    use level <- row.element(2, row.text)
+    row.success(Beat(slot:, at:, level:))
+  }
+  result.map_error(
+    glite.query(
+      connection,
+      "SELECT slot, at, level FROM beats ORDER BY slot DESC LIMIT 10",
+      [],
+      beat_decoder,
+    ),
+    db_error,
+  )
+}
+
+pub fn list_jobs(connection: Connection) -> Result(List(Job), String) {
+  let job_decoder = {
+    use id <- row.element(0, row.int)
+    use slot <- row.element(1, row.int)
+    use status <- row.element(2, row.text)
+    use attempts <- row.element(3, row.int)
+    row.success(Job(id:, slot:, status:, attempts:))
+  }
+  result.map_error(
+    glite.query(
+      connection,
+      "SELECT id, slot, status, attempts FROM jobs ORDER BY id DESC LIMIT 10",
+      [],
+      job_decoder,
+    ),
+    db_error,
+  )
+}
+
+pub fn job_counts(connection: Connection) -> Result(#(Int, Int), String) {
+  let count_decoder = {
+    use pending <- row.element(0, row.int)
+    use done <- row.element(1, row.int)
+    row.success(#(pending, done))
+  }
+  result.map_error(
+    glite.query_one(
+      connection,
+      "SELECT coalesce(sum(status = 'pending'), 0), coalesce(sum(status = 'done'), 0) FROM jobs",
+      [],
+      count_decoder,
+    ),
+    db_error,
+  )
+}
+
+fn now_slot_and_at() -> #(Int, String) {
+  let now = timestamp.system_time()
+  let #(seconds, _) = timestamp.to_unix_seconds_and_nanoseconds(now)
+  let slot = case int.divide(seconds, slot_seconds) {
+    Ok(value) -> value
+    Error(_) -> 0
+  }
+  let at = timestamp.to_rfc3339(now, calendar.utc_offset)
+  #(slot, at)
+}
+
+fn deliver_job(connection: Connection, slot: Int) -> Nil {
+  // Delivery is in-process here: gleam_fetch is JavaScript-only, so the Erlang server has no HTTP client for a loopback self-call. The /jobs/beat endpoint remains for external delivery.
+  case complete_job(connection, slot) {
+    Ok(_) -> io.println("ticker job beat " <> int.to_string(slot))
+    Error(message) -> io.println("ticker job beat failed: " <> message)
+  }
+  Nil
+}
+
+fn tick_loop(connection: Connection) -> Nil {
+  process.sleep(slot_seconds * 1000)
+  let #(slot, at) = now_slot_and_at()
+  case enqueue_beat(connection, slot, at) {
+    Ok(_) -> deliver_job(connection, slot)
+    Error(message) -> io.println("ticker enqueue failed: " <> message)
+  }
+  tick_loop(connection)
+}
+
+fn view_page(
+  beats: List(Beat),
+  jobs: List(Job),
+  counts: #(Int, Int),
+) -> String {
+  let beat_rows =
+    list.map(beats, fn(beat) {
+      html.li([], [
+        html.text(
+          int.to_string(beat.slot) <> " " <> beat.level <> " " <> beat.at,
+        ),
+      ])
+    })
+  let job_rows =
+    list.map(jobs, fn(job) {
+      html.li([], [
+        html.text(
+          "job "
+          <> int.to_string(job.id)
+          <> " slot "
+          <> int.to_string(job.slot)
+          <> " "
+          <> job.status
+          <> " attempts "
+          <> int.to_string(job.attempts),
+        ),
+      ])
+    })
+  let view =
+    html.div([attribute.class("ticker")], [
+      html.h1([], [html.text("ticker")]),
+      html.p([], [
+        html.text(
+          int.to_string(counts.0)
+          <> " pending, "
+          <> int.to_string(counts.1)
+          <> " done",
+        ),
+      ]),
+      html.h2([], [html.text("beats")]),
+      html.ul([], beat_rows),
+      html.h2([], [html.text("jobs")]),
+      html.ul([], job_rows),
+    ])
+  ssr_shell.page_shell_with_head("ticker", "", "", json.object([]), view, [
+    html.meta([
+      attribute.http_equiv("refresh"),
+      attribute.content(int.to_string(slot_seconds)),
+    ]),
+  ])
+}
+
+fn handler(connection: Connection, req: Request(MistConnection)) {
+  case req.method, req.path {
+    Post, "/jobs/beat" -> handle_job_beat(connection, req)
+    Post, "/tick" -> {
+      let #(slot, at) = now_slot_and_at()
+      case enqueue_beat(connection, slot, at) {
+        Ok(_) -> ssr_shell.string_response(204, "", [])
+        Error(message) -> ssr_shell.string_response(500, message, [])
+      }
+    }
+    _, "/" -> {
+      case
+        list_beats(connection),
+        list_jobs(connection),
+        job_counts(connection)
+      {
+        Ok(beats), Ok(jobs), Ok(counts) ->
+          ssr_shell.string_response(200, view_page(beats, jobs, counts), [
+            #("Content-Type", "text/html; charset=utf-8"),
+          ])
+        Error(message), _, _ -> ssr_shell.string_response(500, message, [])
+        _, Error(message), _ -> ssr_shell.string_response(500, message, [])
+        _, _, Error(message) -> ssr_shell.string_response(500, message, [])
+      }
+    }
+    _, _ -> ssr_shell.string_response(404, "Not found", [])
+  }
+}
+
+fn handle_job_beat(connection: Connection, req: Request(MistConnection)) {
+  case mist.read_body(req, 1024) {
+    Error(_) ->
+      ssr_shell.string_response(400, "Failed to read request body", [])
+    Ok(req) ->
+      case bit_array.to_string(req.body) {
+        Error(_) ->
+          ssr_shell.string_response(400, "Request body is not valid UTF-8", [])
+        Ok(body) -> {
+          let slot_decoder = {
+            use slot <- decode.field("slot", decode.int)
+            decode.success(slot)
+          }
+          case json.parse(body, slot_decoder) {
+            Error(_) ->
+              ssr_shell.string_response(400, "Failed to decode beat", [])
+            Ok(slot) ->
+              case complete_job(connection, slot) {
+                Ok(_) -> {
+                  io.println("ticker job beat " <> int.to_string(slot))
+                  ssr_shell.string_response(204, "", [])
+                }
+                Error(message) -> ssr_shell.string_response(500, message, [])
+              }
+          }
+        }
+      }
+  }
+}
+
+pub fn main() {
+  io.println("Hello from ticker!")
+  let _ = simplifile.create_directory_all("data")
+  let assert Ok(connection) = glite.connect(config.new("data/ticker.db"))
+  let assert Ok(_) = migrate(connection)
+  let _pid = process.spawn(fn() { tick_loop(connection) })
+  ssr_shell.serve(port, fn(req) { handler(connection, req) })
+}
