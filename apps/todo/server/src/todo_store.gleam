@@ -3,25 +3,23 @@
 //// The glite driver reports a locked database as a typed Busy error, unlike the previous sqlight/esqlite driver, whose busy step crashed the calling process. The actor is retained because it serialises board reads and mutations in 1 place.
 
 import gleam/erlang/process.{type Subject}
-import gleam/int
 import gleam/list
-import gleam/option.{type Option, None}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import glite.{type Connection, Database, RolledBack}
-import glite/config
 import glite/decode as row
 import glite/error as glite_error
 import glite/tx
 import shared.{
   type Board, type Priority, type Project, type Todo, Board, Project, Todo,
 }
-import simplifile
+import sqlite_actor
 
 const default_path = "data/todos.db"
 
 pub opaque type Store {
-  Store(subject: Subject(Message))
+  Store(actor: sqlite_actor.Actor(Message))
 }
 
 /// A board snapshot, or a description of the database error that prevented it. Every store operation returns this form.
@@ -66,17 +64,7 @@ pub fn start() -> Store {
 /// Start a store on the SQLite file at `path`, creating it (and its parent directory) if needed. `":memory:"` gives a private in-memory database, which is what tests use. The connection is opened and migrated by the caller – so a bad path fails loudly here, at startup – then handed to the store process, which is its only user from then on.
 pub fn start_at(path: String) -> Store {
   let connection = open_and_init(path)
-
-  // The store's subject must be created by the store process itself (only the owner may receive on it), so it bootstraps itself out over a temporary subject we own.
-  let bootstrap = process.new_subject()
-  let _pid =
-    process.spawn(fn() {
-      let subject = process.new_subject()
-      process.send(bootstrap, subject)
-      loop(subject, State(connection))
-    })
-  let assert Ok(subject) = process.receive(bootstrap, 5000)
-  Store(subject)
+  Store(sqlite_actor.spawn(State(connection), handle_message))
 }
 
 /// Close the connection and stop the store process. Mostly for tests that restart a store on the same file to prove the data survived.
@@ -84,38 +72,27 @@ pub fn stop(store: Store) -> Nil {
   call(store, Shutdown)
 }
 
+fn call(store: Store, make_message: fn(Subject(a)) -> Message) -> a {
+  sqlite_actor.call(store.actor, make_message)
+}
+
 fn db_error(error: glite_error.Error) -> String {
   glite_error.describe(error)
 }
 
 fn open_and_init(path: String) -> Connection {
-  case path == ":memory:" {
-    False ->
-      case parent_dir(path) {
-        "" -> Nil
-        dir -> {
-          let assert Ok(_) = simplifile.create_directory_all(dir)
-          Nil
-        }
-      }
-    True -> Nil
+  let opened = case path == ":memory:" {
+    True -> sqlite_actor.connect_memory()
+    False -> sqlite_actor.connect_file(path)
   }
+  let assert Ok(connection) = opened as "todo_store: could not open database"
 
-  let cfg = case path == ":memory:" {
-    True -> config.memory()
-    False -> config.new(path)
-  }
-  let assert Ok(connection) = glite.connect(cfg)
-    as "todo_store: could not open database"
-
-  // The schema version is read before any table is created, so a version 1 file is recognised as version 1 and migrated, rather than being mistaken for a brand-new database. Seeding happens only for a brand-new database (version 0), not for 1 emptied by deleting every todo: those are different states and only the first should get the starter tasks.
-  let _ = case glite.user_version(connection) {
-    Ok(0) -> {
-      script(connection, schema_sql())
-      let assert Ok(_) =
-        glite.exec(connection, "INSERT INTO projects (name) VALUES (?)", [
-          glite.text("Inbox"),
-        ])
+  // Migration steps are cumulative: step 1 creates the version 1 schema, and step 2 rebuilds the todos table into the version 2 shape. A fresh database therefore passes through version 1 internally. Seeding happens only when the previous version was 0, not for 1 emptied by deleting every todo: those are different states and only the first should get the starter tasks.
+  let assert Ok(previous) = sqlite_actor.migrate(connection, migration_steps())
+    as "todo_store: migration failed"
+  case previous {
+    // The Inbox project already exists here, because a fresh database passed through the version 2 migration step, which inserts it.
+    0 -> {
       seed(
         connection,
         "Write the Gleam Tasks app",
@@ -126,30 +103,39 @@ fn open_and_init(path: String) -> Connection {
         0,
       )
       seed(connection, "Ship it", "", False, shared.High, None, 1)
-      let assert Ok(_) = glite.set_user_version(connection, 2)
       Nil
     }
-    Ok(1) -> migrate_v1_to_v2(connection)
-    Ok(2) -> script(connection, schema_sql())
-    Ok(version) ->
-      panic as {
-        "todo_store: unsupported schema version " <> int.to_string(version)
-      }
-    Error(error) ->
-      panic as {
-        "todo_store: could not read schema version: " <> db_error(error)
-      }
+    _ -> Nil
   }
 
   connection
 }
 
-fn schema_sql() -> String {
-  "CREATE TABLE IF NOT EXISTS projects (
+fn migration_steps() -> List(#(Int, String)) {
+  [
+    #(1, v1_schema_sql()),
+    #(2, v2_migration_sql()),
+  ]
+}
+
+fn v1_schema_sql() -> String {
+  "CREATE TABLE IF NOT EXISTS todos (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     title TEXT NOT NULL,
+     done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1)),
+     position INTEGER NOT NULL
+   );"
+}
+
+/// Rebuild the version 1 todos table into version 2 in 1 transaction: existing tasks keep their ids, order, and completion state, and land in a new Inbox project with neutral defaults for the new fields. The table is rebuilt rather than altered, because SQLite refuses to add a REFERENCES column with a non-NULL default while foreign keys are on.
+fn v2_migration_sql() -> String {
+  "BEGIN IMMEDIATE;
+   CREATE TABLE IF NOT EXISTS projects (
      id INTEGER PRIMARY KEY AUTOINCREMENT,
      name TEXT NOT NULL
    );
-   CREATE TABLE IF NOT EXISTS todos (
+   INSERT INTO projects (id, name) VALUES (1, 'Inbox');
+   CREATE TABLE todos_v2 (
      id INTEGER PRIMARY KEY AUTOINCREMENT,
      title TEXT NOT NULL,
      notes TEXT NOT NULL DEFAULT '',
@@ -159,41 +145,13 @@ fn schema_sql() -> String {
      project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
      position INTEGER NOT NULL
    );
+   INSERT INTO todos_v2 (id, title, notes, done, priority, due, project_id, position)
+     SELECT id, title, '', done, 1, NULL, 1, position FROM todos;
+   DROP TABLE todos;
+   ALTER TABLE todos_v2 RENAME TO todos;
    CREATE INDEX IF NOT EXISTS todos_project_position
-     ON todos (project_id, position, id);"
-}
-
-/// Migrate a version 1 database in 1 transaction: existing tasks keep their ids, order, and completion state, and land in a new Inbox project with neutral defaults for the new fields.
-fn migrate_v1_to_v2(connection: Connection) -> Nil {
-  // The table is rebuilt rather than altered, because SQLite refuses to add a REFERENCES column with a non-NULL default while foreign keys are on.
-  script(
-    connection,
-    "BEGIN IMMEDIATE;
-     CREATE TABLE IF NOT EXISTS projects (
-       id INTEGER PRIMARY KEY AUTOINCREMENT,
-       name TEXT NOT NULL
-     );
-     INSERT INTO projects (id, name) VALUES (1, 'Inbox');
-     CREATE TABLE todos_v2 (
-       id INTEGER PRIMARY KEY AUTOINCREMENT,
-       title TEXT NOT NULL,
-       notes TEXT NOT NULL DEFAULT '',
-       done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1)),
-       priority INTEGER NOT NULL DEFAULT 1 CHECK (priority IN (0, 1, 2)),
-       due TEXT,
-       project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-       position INTEGER NOT NULL
-     );
-     INSERT INTO todos_v2 (id, title, notes, done, priority, due, project_id, position)
-       SELECT id, title, '', done, 1, NULL, 1, position FROM todos;
-     DROP TABLE todos;
-     ALTER TABLE todos_v2 RENAME TO todos;
-     CREATE INDEX IF NOT EXISTS todos_project_position
-       ON todos (project_id, position, id);
-     COMMIT;",
-  )
-  let assert Ok(_) = glite.set_user_version(connection, 2)
-  Nil
+     ON todos (project_id, position, id);
+   COMMIT;"
 }
 
 fn seed(
@@ -220,17 +178,6 @@ fn seed(
       ],
     )
     as "todo_store: seed failed"
-  Nil
-}
-
-fn parent_dir(path: String) -> String {
-  let parts = string.split(path, "/")
-  list.take(parts, list.length(parts) - 1) |> string.join("/")
-}
-
-fn script(connection: Connection, sql: String) -> Nil {
-  let assert Ok(_) = glite.exec_script(connection, sql)
-    as "todo_store: schema statement failed"
   Nil
 }
 
@@ -349,19 +296,19 @@ fn move_in_transaction(
   }
 }
 
-fn loop(subject: Subject(Message), state: State) -> Nil {
+fn handle_message(message: Message, state: State) -> Option(State) {
   let connection = state.connection
-  case process.receive_forever(subject) {
+  case message {
     ListBoard(reply_to) -> {
       process.send(reply_to, board(connection))
-      loop(subject, state)
+      Some(state)
     }
 
     AddProject(name, reply_to) ->
       case string.trim(name) {
         "" -> {
           process.send(reply_to, board(connection))
-          loop(subject, state)
+          Some(state)
         }
         trimmed -> {
           let result =
@@ -372,7 +319,7 @@ fn loop(subject: Subject(Message), state: State) -> Nil {
               fn(_) { board(connection) },
             )
           process.send(reply_to, result)
-          loop(subject, state)
+          Some(state)
         }
       }
 
@@ -392,14 +339,14 @@ fn loop(subject: Subject(Message), state: State) -> Nil {
         }
       }
       process.send(reply_to, result)
-      loop(subject, state)
+      Some(state)
     }
 
     AddTodo(title, project_id, priority, due, notes, reply_to) ->
       case string.trim(title) {
         "" -> {
           process.send(reply_to, board(connection))
-          loop(subject, state)
+          Some(state)
         }
         trimmed -> {
           let result = {
@@ -424,7 +371,7 @@ fn loop(subject: Subject(Message), state: State) -> Nil {
             )
           }
           process.send(reply_to, result)
-          loop(subject, state)
+          Some(state)
         }
       }
 
@@ -457,7 +404,7 @@ fn loop(subject: Subject(Message), state: State) -> Nil {
         }
       }
       process.send(reply_to, result)
-      loop(subject, state)
+      Some(state)
     }
 
     ToggleTodo(id, reply_to) -> {
@@ -469,7 +416,7 @@ fn loop(subject: Subject(Message), state: State) -> Nil {
           fn(_) { board(connection) },
         )
       process.send(reply_to, result)
-      loop(subject, state)
+      Some(state)
     }
 
     DeleteTodo(id, reply_to) -> {
@@ -481,7 +428,7 @@ fn loop(subject: Subject(Message), state: State) -> Nil {
           fn(_) { board(connection) },
         )
       process.send(reply_to, result)
-      loop(subject, state)
+      Some(state)
     }
 
     MoveTodo(id, index, reply_to) -> {
@@ -498,23 +445,15 @@ fn loop(subject: Subject(Message), state: State) -> Nil {
         }
       }
       process.send(reply_to, result)
-      loop(subject, state)
+      Some(state)
     }
 
     Shutdown(reply_to) -> {
       let _ = glite.disconnect(connection)
       process.send(reply_to, Nil)
-      Nil
+      None
     }
   }
-}
-
-fn call(store: Store, make_message: fn(Subject(a)) -> Message) -> a {
-  let reply_to = process.new_subject()
-  process.send(store.subject, make_message(reply_to))
-  // Glite calls can wait up to their 10s call timeout on a locked database, so replies are awaited for longer than that.
-  let assert Ok(value) = process.receive(reply_to, 15_000)
-  value
 }
 
 pub fn snapshot(store: Store) -> BoardResult {
