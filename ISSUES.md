@@ -172,10 +172,10 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 
 ## 25. Sibling packages resolve shared dependencies independently and drift
 
-- **Status:** open
+- **Status:** worked around in this repository; upstream workspace locking still open
 - **Evidence:** Building **apps/hello** resolved gleam_http to a newer permitted version than the version locked by **apps/todo/server**, and `Request.query` had changed from `String` to `Option(String)` between them. The earlier `gleam_fetch` pin below 1.5 in **packages/remote_client** was needed for the same reason. Building **apps/notes** resolved Gleam stdlib 1.3.2 against the todo lock of 1.0.3, in which `list.range` no longer exists, and emitted deprecation warnings from gleam_http 4.5 internals.
 - **Impact:** Identical constraint strings produce different dependency versions in sibling packages, so code that compiles in 1 app fails in another, and fixes must be rediscovered per app.
-- **Suggested fix:** Sibling package constraints should be pinned to the range already proven by the oldest app, or a single workspace lock should be adopted if the tooling gains one.
+- **Suggested fix:** Sibling package constraints should be pinned to the range already proven by the oldest app, or a single workspace lock should be adopted if the tooling gains one. The constraints have been normalised across the repository (including the `gleam_fetch` pin below 1.5), and **scripts/check_versions.py** now fails if they diverge again. It is wired into **apps/todo/all.sh**.
 
 ## 26. gleam_fetch has no Erlang implementation
 

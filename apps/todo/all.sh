@@ -6,3 +6,4 @@ cd ../shared
 gleam format
 cd ..
 python3 scripts/check_comments.py
+python3 ../../scripts/check_versions.py
