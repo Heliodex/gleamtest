@@ -10,3 +10,4 @@ erl_crash.dump
 /packages/springs/build
 /packages/ssr_shell/build
 /apps/todo/server/data/
+/apps/*/build

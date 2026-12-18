@@ -169,3 +169,10 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 - **Evidence:** `ssr_shell.page_shell` always emitted the js-class script, the model script, and the module script. A server-only page therefore referenced a client module that did not exist, and the js class hid the no-JavaScript controls with no script to replace them. An empty client module now omits all 3 scripts, an empty stylesheet path omits the link, and `page_shell_with_head` accepts extra head elements, such as a meta refresh or an inline script.
 - **Impact:** Server-only apps had to hand-build their HTML or accept a broken script reference on every page.
 - **Suggested fix:** The shell should treat the client module and stylesheet as optional, as it now does.
+
+## 25. Sibling packages resolve shared dependencies independently and drift
+
+- **Status:** open
+- **Evidence:** Building **apps/hello** resolved gleam_http to a newer permitted version than the version locked by **apps/todo/server**, and `Request.query` had changed from `String` to `Option(String)` between them. The earlier `gleam_fetch` pin below 1.5 in **packages/remote_client** was needed for the same reason.
+- **Impact:** Identical constraint strings produce different dependency versions in sibling packages, so code that compiles in 1 app fails in another, and fixes must be rediscovered per app.
+- **Suggested fix:** Sibling package constraints should be pinned to the range already proven by the oldest app, or a single workspace lock should be adopted if the tooling gains one.
