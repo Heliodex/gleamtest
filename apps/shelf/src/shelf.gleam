@@ -1,7 +1,6 @@
 //// The Gleam counterpart of the wt shelf example: a server-only app that shelves links with tags, searches them, and records a click every time a link is visited through `/go/{id}`. There is no client package, because the pages are rendered on the server and forms are plain posts.
 
 import gleam/bit_array
-import gleam/http.{Get, Post}
 import gleam/http/request.{type Request}
 import gleam/int
 import gleam/json
@@ -546,17 +545,6 @@ fn html_response(status: Int, body: String) {
   ])
 }
 
-fn query_params(req: Request(HttpConnection)) -> List(#(String, String)) {
-  case uri.parse_query(option.unwrap(req.query, "")) {
-    Ok(params) -> params
-    Error(_) -> []
-  }
-}
-
-fn query_param(params: List(#(String, String)), name: String) -> String {
-  result.unwrap(list.key_find(params, name), "")
-}
-
 /// Build the index URL preserving `q` and `tag`, with `page` included from page 2 onwards.
 fn page_url(q: String, tag: String, page: Int) -> String {
   let params = case q {
@@ -619,9 +607,16 @@ input { padding: 8px; }
 "
 
 fn render_page(title: String, view: Element(Nil)) -> String {
-  ssr_shell.page_shell_with_head(title, "", "", json.object([]), view, [
-    html.style([], css),
-  ])
+  ssr_shell.page_shell_with_head(
+    title,
+    "/styles.css",
+    "",
+    json.object([]),
+    view,
+    [
+      html.style([], css),
+    ],
+  )
 }
 
 fn tag_chip(tag: String, q: String) -> Element(Nil) {
@@ -1011,14 +1006,12 @@ fn handle_delete(
   req: Request(HttpConnection),
   id: Int,
 ) {
-  case mist.read_body(req, 1_000_000) {
-    Error(_) -> text_response(400, "Failed to read request body")
-    Ok(_) ->
-      case delete_link(connection, id) {
-        Ok(_) -> ssr_shell.redirect("/?deleted=1")
-        Error(message) -> text_response(500, "delete link: " <> message)
-      }
-  }
+  ssr_shell.handle_form_outcome_with_request(req, fn(_, _) {
+    case delete_link(connection, id) {
+      Ok(_) -> ssr_shell.RedirectTo("/?deleted=1")
+      Error(message) -> ssr_shell.Failure(500, [], "delete link: " <> message)
+    }
+  })
 }
 
 fn handle_go(connection: Connection, id: Int) {
@@ -1041,76 +1034,67 @@ fn handle_go(connection: Connection, id: Int) {
   }
 }
 
-fn parse_id(raw: String) -> Result(Int, Nil) {
-  int.parse(raw)
+fn routes(connection: Connection) -> List(ssr_shell.Route) {
+  [
+    ssr_shell.route("GET", "/", fn(req, _) {
+      let params = ssr_shell.query_params(req)
+      let q = string.trim(ssr_shell.field_value(params, "q", ""))
+      let tag = normalise_tag(ssr_shell.field_value(params, "tag", ""))
+      let page =
+        int.parse(ssr_shell.field_value(params, "page", "")) |> result.unwrap(1)
+      render_index(
+        connection,
+        200,
+        q,
+        tag,
+        page,
+        ssr_shell.field_value(params, "added", "") == "1",
+        ssr_shell.field_value(params, "deleted", "") == "1",
+        "",
+      )
+    }),
+    ssr_shell.route("GET", "/styles.css", fn(_, _) {
+      ssr_shell.string_response(200, ssr_shell.base_css(), [
+        #("Content-Type", "text/css; charset=utf-8"),
+      ])
+    }),
+    ssr_shell.route("POST", "/links", fn(req, _) {
+      handle_create(connection, req)
+    }),
+    ssr_shell.route("GET", "/links/{id}", fn(_, params) {
+      case ssr_shell.int_param(params, "id") {
+        Error(_) -> text_response(404, "Not found")
+        Ok(id) ->
+          case link_detail(connection, id) {
+            Ok(Some(detail)) ->
+              html_response(
+                200,
+                render_page(detail.link.title, detail_view(detail, "")),
+              )
+            Ok(None) -> text_response(404, "Not found")
+            Error(message) -> text_response(500, "load link: " <> message)
+          }
+      }
+    }),
+    ssr_shell.route("POST", "/links/{id}/delete", fn(req, params) {
+      case ssr_shell.int_param(params, "id") {
+        Error(_) -> text_response(404, "Not found")
+        Ok(id) -> handle_delete(connection, req, id)
+      }
+    }),
+    ssr_shell.route("GET", "/go/{id}", fn(_, params) {
+      case ssr_shell.int_param(params, "id") {
+        Error(_) -> text_response(404, "Not found")
+        Ok(id) -> handle_go(connection, id)
+      }
+    }),
+  ]
 }
 
 fn handle_request(connection: Connection, req: Request(HttpConnection)) {
-  let segments = string.split(req.path, "/")
-  case segments {
-    ["", ""] | [""] ->
-      case req.method {
-        Get -> {
-          let params = query_params(req)
-          let q = string.trim(query_param(params, "q"))
-          let tag = normalise_tag(query_param(params, "tag"))
-          let page = int.parse(query_param(params, "page")) |> result.unwrap(1)
-          render_index(
-            connection,
-            200,
-            q,
-            tag,
-            page,
-            query_param(params, "added") == "1",
-            query_param(params, "deleted") == "1",
-            "",
-          )
-        }
-        _ -> text_response(404, "Not found")
-      }
-    ["", "links"] ->
-      case req.method {
-        Post -> handle_create(connection, req)
-        _ -> text_response(404, "Not found")
-      }
-    ["", "links", id_raw] ->
-      case req.method {
-        Get ->
-          case parse_id(id_raw) {
-            Error(_) -> text_response(404, "Not found")
-            Ok(id) ->
-              case link_detail(connection, id) {
-                Ok(Some(detail)) ->
-                  html_response(
-                    200,
-                    render_page(detail.link.title, detail_view(detail, "")),
-                  )
-                Ok(None) -> text_response(404, "Not found")
-                Error(message) -> text_response(500, "load link: " <> message)
-              }
-          }
-        _ -> text_response(404, "Not found")
-      }
-    ["", "links", id_raw, "delete"] ->
-      case req.method {
-        Post ->
-          case parse_id(id_raw) {
-            Error(_) -> text_response(404, "Not found")
-            Ok(id) -> handle_delete(connection, req, id)
-          }
-        _ -> text_response(404, "Not found")
-      }
-    ["", "go", id_raw] ->
-      case req.method {
-        Get ->
-          case parse_id(id_raw) {
-            Error(_) -> text_response(404, "Not found")
-            Ok(id) -> handle_go(connection, id)
-          }
-        _ -> text_response(404, "Not found")
-      }
-    _ -> text_response(404, "Not found")
-  }
+  ssr_shell.dispatch(routes(connection), req, fn(_) {
+    text_response(404, "Not found")
+  })
 }
 
 pub fn main() {
