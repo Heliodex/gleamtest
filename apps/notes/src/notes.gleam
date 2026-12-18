@@ -1,7 +1,5 @@
 //// The Gleam counterpart of the wt notes example: a server-only app that stores short text notes in SQLite and serves them as JSON. There is no shared or client package, because there is nothing to share and no page to hydrate.
 
-import gleam/bit_array
-import gleam/http.{Get, Post}
 import gleam/http/request.{type Request}
 import gleam/json
 import gleam/result
@@ -110,67 +108,56 @@ fn note_to_json(note: Note) -> json.Json {
   ])
 }
 
-fn json_response(status: Int, body: json.Json) {
-  ssr_shell.string_response(status, json.to_string(body), [
-    #("Content-Type", "application/json; charset=utf-8"),
-  ])
-}
-
 fn text_response(status: Int, body: String) {
   ssr_shell.string_response(status, body, [
     #("Content-Type", "text/plain; charset=utf-8"),
   ])
 }
 
-/// Handle a `POST /notes` request: read the body with a small headroom over the 2048 byte limit so an overlong note is rejected rather than truncated, trim it, and store what remains.
+/// Handle a `POST /notes` request: read the body with the strict 2048 byte limit so an overlong note is rejected rather than truncated, trim it, and store what remains.
 fn handle_post_note(connection: Connection, req: Request(HttpConnection)) {
-  case mist.read_body(req, max_note_body_bytes + 1) {
-    Error(mist.ExcessBody) -> text_response(400, "note is too large")
-    Error(mist.MalformedBody) -> text_response(400, "read note")
-    Ok(req) ->
-      case bit_array.byte_size(req.body) > max_note_body_bytes {
-        True -> text_response(400, "note is too large")
-        False ->
-          case bit_array.to_string(req.body) {
-            Error(Nil) -> text_response(400, "note is not valid UTF-8")
-            Ok(raw) ->
-              case string.trim(raw) {
-                "" -> text_response(400, "note is empty")
-                body ->
-                  case add_note(connection, body, ssr_shell.now_rfc3339()) {
-                    Ok(note) -> json_response(201, note_to_json(note))
-                    Error(message) ->
-                      text_response(500, "save note: " <> message)
-                  }
-              }
+  case ssr_shell.read_text_body(req, max_note_body_bytes) {
+    Error(ssr_shell.BodyTooLarge) -> text_response(400, "note is too large")
+    Error(ssr_shell.BodyNotUtf8) ->
+      text_response(400, "note is not valid UTF-8")
+    Error(ssr_shell.BodyUnreadable) -> text_response(400, "read note")
+    Ok(raw) ->
+      case string.trim(raw) {
+        "" -> text_response(400, "note is empty")
+        body ->
+          case add_note(connection, body, ssr_shell.now_rfc3339()) {
+            Ok(note) -> ssr_shell.json_response(201, note_to_json(note))
+            Error(message) -> text_response(500, "save note: " <> message)
           }
       }
   }
 }
 
+fn routes(connection: Connection) -> List(ssr_shell.Route) {
+  [
+    ssr_shell.route("GET", "/", fn(_, _) {
+      text_response(
+        200,
+        "notes example\nGET /notes\nPOST /notes (body is the note text)\n",
+      )
+    }),
+    ssr_shell.route("GET", "/notes", fn(_, _) {
+      case list_notes(connection) {
+        Ok(notes) ->
+          ssr_shell.json_response(200, json.array(notes, note_to_json))
+        Error(message) -> text_response(500, "load notes: " <> message)
+      }
+    }),
+    ssr_shell.route("POST", "/notes", fn(req, _) {
+      handle_post_note(connection, req)
+    }),
+  ]
+}
+
 fn handle_request(connection: Connection, req: Request(HttpConnection)) {
-  case req.path {
-    "/" | "" ->
-      case req.method {
-        Get ->
-          text_response(
-            200,
-            "notes example\nGET /notes\nPOST /notes (body is the note text)\n",
-          )
-        _ -> text_response(404, "Not found")
-      }
-    "/notes" ->
-      case req.method {
-        Get ->
-          case list_notes(connection) {
-            Ok(notes) -> json_response(200, json.array(notes, note_to_json))
-            Error(message) -> text_response(500, "load notes: " <> message)
-          }
-        Post -> handle_post_note(connection, req)
-        _ -> text_response(404, "Not found")
-      }
-    _ -> text_response(404, "Not found")
-  }
+  ssr_shell.dispatch(routes(connection), req, fn(_) {
+    text_response(404, "Not found")
+  })
 }
 
 pub fn main() {
