@@ -10,3 +10,5 @@ gleam_json = ">= 3.0.0 and < 4.0.0"
 lustre = ">= 5.8.0 and < 6.0.0"
 mist = ">= 6.0.3 and < 7.0.0"
 simplifile = ">= 2.4.0 and < 3.0.0"
+# Pinned below 1.12 for the stdlib lock reason recorded in apps/todo/shared/gleam.toml.
+gleam_time = ">= 1.11.0 and < 1.12.0"
