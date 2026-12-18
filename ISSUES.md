@@ -197,3 +197,10 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 - **Evidence:** Building **apps/notes** hit 2 pitfalls. A module constant used as a case pattern literal instead binds a fresh variable, making later clauses unreachable without any warning at the pattern. A `panic as "message" <> suffix` line parses the panic as only the literal, leaving the concatenation unreachable, so the braced block form is required.
 - **Impact:** Both forms compile or appear to compile while doing something other than intended, and the compiler does not flag either.
 - **Suggested fix:** The compiler should warn when a case pattern variable shadows a module constant, and the tour should show the braced panic form for composed messages.
+
+## 29. No router, path parameters, or form redirect in the shell package
+
+- **Status:** partly fixed in this repository; routing still manual
+- **Evidence:** Building **apps/shelf** required matching `string.split(req.path, "/")` segment lists by hand for routes such as `/links/{id}` and `/go/{id}`, unwrapping `req.query` before `uri.parse_query`, and hand-rolling 302 responses because `ssr_shell.handle_form` can only answer 200 with a page or 500 with a message, never redirect-after-post. The redirect case is now covered by `ssr_shell.redirect`, used by shelf for create, delete, and outbound clicks.
+- **Impact:** Every app with nested routes re-derives segment matching and id parsing, and post/redirect/get flows must read and parse the body manually instead of using the form handler.
+- **Suggested fix:** The shell package should gain a small route matcher with named segments and a form handler variant that answers with a redirect location.

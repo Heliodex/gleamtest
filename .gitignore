@@ -12,4 +12,5 @@ erl_crash.dump
 /apps/todo/server/data/
 /apps/ticker/data/
 /apps/notes/data/
+/apps/shelf/data/
 /apps/*/build

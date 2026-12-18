@@ -26,6 +26,11 @@ pub fn string_response(status, body, headers) {
   )
 }
 
+/// A 302 redirect to `location`, for redirect-after-post flows and outbound clicks.
+pub fn redirect(location: String) -> Response(ResponseData) {
+  string_response(302, "", [#("Location", location)])
+}
+
 pub fn load_file(filename, headers) {
   case simplifile.read(filename) {
     Ok(content) -> string_response(200, content, headers)
