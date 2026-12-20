@@ -90,7 +90,7 @@ fn app_routes(store: Store, today: String) -> List(ssr_shell.Route) {
       handle_todo_form(req, today, fn(fields) {
         to_result_message(todo_store.toggle_todo(
           store,
-          page.field_int(fields, "id", -1),
+          page.field_int(fields, page.id_field, -1),
         ))
       })
     }),
@@ -98,7 +98,7 @@ fn app_routes(store: Store, today: String) -> List(ssr_shell.Route) {
       handle_todo_form(req, today, fn(fields) {
         to_result_message(todo_store.delete_todo(
           store,
-          page.field_int(fields, "id", -1),
+          page.field_int(fields, page.id_field, -1),
         ))
       })
     }),
@@ -106,8 +106,8 @@ fn app_routes(store: Store, today: String) -> List(ssr_shell.Route) {
       handle_todo_form(req, today, fn(fields) {
         to_result_message(todo_store.move_todo(
           store,
-          page.field_int(fields, "id", -1),
-          page.field_int(fields, "index", 0),
+          page.field_int(fields, page.id_field, -1),
+          page.field_int(fields, page.index_field, 0),
         ))
       })
     }),

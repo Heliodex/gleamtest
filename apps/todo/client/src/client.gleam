@@ -175,7 +175,7 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
         True -> #(model, effect.none())
         False -> #(
           Model(..model, busy: True, error: None),
-          call_toggle(page.field_int(fields, "id", -1)),
+          call_toggle(page.field_int(fields, page.id_field, -1)),
         )
       }
 
@@ -184,7 +184,7 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
         True -> #(model, effect.none())
         False -> #(
           Model(..model, busy: True, error: None),
-          call_delete(page.field_int(fields, "id", -1)),
+          call_delete(page.field_int(fields, page.id_field, -1)),
         )
       }
 
