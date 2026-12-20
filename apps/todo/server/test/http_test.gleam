@@ -85,6 +85,24 @@ pub fn native_add_with_a_blank_title_stores_nothing_test() {
   todo_store.snapshot(store) |> should.equal(before)
 }
 
+pub fn native_add_with_a_date_that_does_not_exist_is_refused_test() {
+  let store = todo_store.start_at(":memory:")
+  let before = todo_store.snapshot(store)
+  let response =
+    server.respond(store, "2026-01-01", post(page.add_todo_path), [
+      #(page.title_field, "Pay rent"),
+      #(page.project_id_field, "1"),
+      #(page.priority_field, "medium"),
+      #(page.due_field, "2027-02-29"),
+      #(page.notes_field, ""),
+    ])
+  response.status |> should.equal(422)
+  ssr_shell.body_text(response)
+  |> string.contains("Due date must be a real date.")
+  |> should.be_true
+  todo_store.snapshot(store) |> should.equal(before)
+}
+
 pub fn native_project_add_with_a_blank_name_is_refused_test() {
   let store = todo_store.start_at(":memory:")
   let response =

@@ -304,7 +304,9 @@ pub fn field_helpers_test() {
   |> should.equal(High)
   page.field_priority([#("priority", "urgent")], "priority")
   |> should.equal(Medium)
-  page.field_due([#("due", "2027-02-29")], "due") |> should.equal(None)
+  page.field_due([#("due", "2027-02-29")], "due")
+  |> should.equal(Some("2027-02-29"))
+  page.field_due([#("due", "  ")], "due") |> should.equal(None)
   page.field_due([#("due", "2028-02-29")], "due")
   |> should.equal(Some("2028-02-29"))
 
@@ -402,4 +404,41 @@ pub fn validate_add_project_test() {
 
   shared.validate_add_project(shared.AddProjectRequest(name: " Work "))
   |> should.equal(Ok(shared.AddProjectRequest(name: "Work")))
+}
+
+pub fn validate_due_refusal_test() {
+  // A date that does not exist is refused with the shared message, on both add and edit.
+  shared.validate_add_todo(shared.AddTodoRequest(
+    title: "Pay rent",
+    project_id: 1,
+    priority: shared.Medium,
+    due: Some("2027-02-29"),
+    notes: "",
+  ))
+  |> should.equal(Error(shared.invalid_due_message))
+
+  shared.validate_edit_todo(shared.EditTodoRequest(
+    id: 1,
+    title: "Pay rent",
+    notes: "",
+    priority: shared.Medium,
+    due: Some("2027-13-01"),
+  ))
+  |> should.equal(Error(shared.invalid_due_message))
+
+  // A blank title is refused before a bad date.
+  shared.validate_add_todo(shared.AddTodoRequest(
+    title: " ",
+    project_id: 1,
+    priority: shared.Medium,
+    due: Some("2027-02-29"),
+    notes: "",
+  ))
+  |> should.equal(Error(shared.empty_title_message))
+
+  // An absent date is kept absent, and a real one passes through.
+  shared.check_todo_fields(" Pay rent ", None)
+  |> should.equal(Ok(#("Pay rent", None)))
+  shared.check_todo_fields("Pay rent", Some("2028-02-29"))
+  |> should.equal(Ok(#("Pay rent", Some("2028-02-29"))))
 }

@@ -1,6 +1,6 @@
 //// The universal half of the page: model, messages and view. This module is rendered by the server (Erlang) into the initial HTML and hydrated by the client (JavaScript), so it must stay free of target-specific code – the update loop's effects live in the client.
 
-import gleam/dict.{type Dict}
+import gleam/dict
 import gleam/dynamic/decode.{type Decoder}
 import gleam/float
 import gleam/int
@@ -171,12 +171,15 @@ pub fn field_priority(
   shared.priority_or_medium(field_string(fields, name))
 }
 
-/// Read a due-date field out of submitted form data, returning `None` for an empty or invalid value.
+/// Read a due-date field out of submitted form data, returning `None` for an empty value. Any other value is kept as written, so the shared validation can refuse one that is not a real date rather than dropping it.
 pub fn field_due(
   fields: List(#(String, String)),
   name: String,
 ) -> Option(String) {
-  shared.parse_due(field_string(fields, name))
+  case string.trim(field_string(fields, name)) {
+    "" -> None
+    value -> Some(value)
+  }
 }
 
 /// Build an add-task request from submitted form fields, so the JavaScript and no-JavaScript paths name each field once.

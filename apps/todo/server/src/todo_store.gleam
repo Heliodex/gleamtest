@@ -367,63 +367,56 @@ fn handle_message(message: Message, state: State) -> Option(State) {
       Some(state)
     }
 
-    AddTodo(title, project_id, priority, due, notes, reply_to) ->
-      case string.trim(title) {
-        "" -> {
-          process.send(reply_to, Error(shared.empty_title_message))
-          Some(state)
-        }
-        trimmed -> {
-          let result = {
-            use project <- result.try(resolve_project(connection, project_id))
+    AddTodo(title, project_id, priority, due, notes, reply_to) -> {
+      // The store checks the same rules as the RPC and form paths, so a bad title or due date is refused here too.
+      let result = {
+        use #(trimmed, due) <- result.try(shared.check_todo_fields(title, due))
+        use project <- result.try(resolve_project(connection, project_id))
+        result.try(
+          try_run(
+            connection,
+            "INSERT INTO todos (title, notes, done, priority, due, project_id, position)
+             SELECT ?, ?, ?, ?, ?, ?,
+                    COALESCE((SELECT MAX(position) FROM todos WHERE project_id = ?), -1) + 1",
+            [
+              glite.text(trimmed),
+              glite.text(string.trim(notes)),
+              glite.bool(False),
+              glite.int(shared.priority_to_int(priority)),
+              glite.nullable(due, glite.text),
+              glite.int(project),
+              glite.int(project),
+            ],
+          ),
+          fn(_) { board(connection) },
+        )
+      }
+      process.send(reply_to, result)
+      Some(state)
+    }
+
+    EditTodo(id, title, notes, priority, due, reply_to) -> {
+      let result = {
+        use #(trimmed, due) <- result.try(shared.check_todo_fields(title, due))
+        use all <- result.try(list_all(connection))
+        case list.find(all, fn(task) { task.id == id }) {
+          Error(_) -> board(connection)
+          Ok(_) ->
             result.try(
               try_run(
                 connection,
-                "INSERT INTO todos (title, notes, done, priority, due, project_id, position)
-                 SELECT ?, ?, ?, ?, ?, ?,
-                        COALESCE((SELECT MAX(position) FROM todos WHERE project_id = ?), -1) + 1",
+                "UPDATE todos SET title = ?, notes = ?, priority = ?, due = ?
+                 WHERE id = ?",
                 [
                   glite.text(trimmed),
                   glite.text(string.trim(notes)),
-                  glite.bool(False),
                   glite.int(shared.priority_to_int(priority)),
-                  glite.nullable(shared.valid_due(due), glite.text),
-                  glite.int(project),
-                  glite.int(project),
+                  glite.nullable(due, glite.text),
+                  glite.int(id),
                 ],
               ),
               fn(_) { board(connection) },
             )
-          }
-          process.send(reply_to, result)
-          Some(state)
-        }
-      }
-
-    EditTodo(id, title, notes, priority, due, reply_to) -> {
-      let result = case string.trim(title) {
-        "" -> Error(shared.empty_title_message)
-        trimmed -> {
-          use all <- result.try(list_all(connection))
-          case list.find(all, fn(task) { task.id == id }) {
-            Error(_) -> board(connection)
-            Ok(_) ->
-              result.try(
-                try_run(
-                  connection,
-                  "UPDATE todos SET title = ?, notes = ?, priority = ?, due = ?
-                   WHERE id = ?",
-                  [
-                    glite.text(trimmed),
-                    glite.text(string.trim(notes)),
-                    glite.int(shared.priority_to_int(priority)),
-                    glite.nullable(shared.valid_due(due), glite.text),
-                    glite.int(id),
-                  ],
-                ),
-                fn(_) { board(connection) },
-              )
-          }
         }
       }
       process.send(reply_to, result)

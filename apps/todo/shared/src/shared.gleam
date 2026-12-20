@@ -120,24 +120,39 @@ pub const empty_title_message = "Title cannot be empty."
 /// The message for a project whose name is blank once trimmed, shared the same way as `empty_title_message`.
 pub const empty_project_name_message = "Project name cannot be empty."
 
-/// Check an add-task request, returning it with its title trimmed, or the message for a blank title. Every path that saves a new todo runs this first.
-pub fn validate_add_todo(
-  request: AddTodoRequest,
-) -> Result(AddTodoRequest, String) {
-  case string.trim(request.title) {
-    "" -> Error(empty_title_message)
-    title -> Ok(AddTodoRequest(..request, title:))
+/// The message for a due date that is not a real date, such as `2027-02-29`. The form's date input cannot produce one, so this reaches the server only from a hand-written request.
+pub const invalid_due_message = "Due date must be a real date."
+
+/// Check the title and due date that add and edit requests share, returning the trimmed title and the due date, or the message that refuses them. A blank title is refused before a bad due date. An absent due date is valid and stays `None`.
+pub fn check_todo_fields(
+  title: String,
+  due: Option(String),
+) -> Result(#(String, Option(String)), String) {
+  case string.trim(title), due {
+    "", _ -> Error(empty_title_message)
+    trimmed, None -> Ok(#(trimmed, None))
+    trimmed, Some(value) ->
+      case valid_due_date(value) {
+        True -> Ok(#(trimmed, Some(value)))
+        False -> Error(invalid_due_message)
+      }
   }
 }
 
-/// Check an edit-task request, returning it with its title trimmed, or the message for a blank title. An edit cannot clear a title, so a blank one is refused rather than keeping the old title silently.
+/// Check an add-task request, returning it with its title trimmed and its due date checked, or the message that refuses it. Every path that saves a new todo runs this first.
+pub fn validate_add_todo(
+  request: AddTodoRequest,
+) -> Result(AddTodoRequest, String) {
+  use #(title, due) <- result.map(check_todo_fields(request.title, request.due))
+  AddTodoRequest(..request, title:, due:)
+}
+
+/// Check an edit-task request, returning it with its title trimmed and its due date checked, or the message that refuses it. An edit cannot clear a title, so a blank one is refused rather than keeping the old title silently.
 pub fn validate_edit_todo(
   request: EditTodoRequest,
 ) -> Result(EditTodoRequest, String) {
-  case string.trim(request.title) {
-    "" -> Error(empty_title_message)
-    title -> Ok(EditTodoRequest(..request, title:))
-  }
+  use #(title, due) <- result.map(check_todo_fields(request.title, request.due))
+  EditTodoRequest(..request, title:, due:)
 }
 
 /// Check an add-project request, returning it with its name trimmed, or the message for a blank name.
