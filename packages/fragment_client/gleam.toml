@@ -1,0 +1,8 @@
+name = "fragment_client"
+version = "0.1.0"
+target = "javascript"
+description = "Typed fragment-swap client for server-rendered apps: intercepts enhanced form submits and search typing, asks the server with the HX-Request header, and swaps the returned fragment into the form's data-target element"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.3 and < 2.0.0"
+timers = { path = "../timers" }
