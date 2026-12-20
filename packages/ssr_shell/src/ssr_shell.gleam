@@ -422,7 +422,7 @@ pub fn read_text_body(
 
 // FRAGMENT SWAP CLIENT ----------------------------------------------------------
 
-/// The fragment-swap script: intercept submits of forms with a `data-target` attribute and typing in search forms with `data-fragment-search`, ask the server with the `HX-Request` header, and swap the answer into the target element. Error responses are swapped only when they carry an `X-Form-Error` header, and the form is reset only on success.
+/// The fragment-swap script: intercept submits of forms with a `data-target` attribute and typing in search forms with `data-fragment-search`, ask the server with the `HX-Request` header, and swap the answer into the target element. A GET form is requested with its fields as a query string and any other form as a POST body, matching what a native submit would send. A form whose target element is absent is left to submit natively. Error responses are swapped only when they carry an `X-Form-Error` header, and the form is reset on success when it carries `data-reset` (or the legacy `add-form` class).
 pub fn fragment_js() -> String {
   string.join(
     [
@@ -438,7 +438,7 @@ pub fn fragment_js() -> String {
       "    const isFormError = res.headers.get('x-form-error') !== null;",
       "    if (!res.ok && !isFormError) return;",
       "    target.innerHTML = await res.text();",
-      "    if (form && res.ok && form.classList.contains('add-form')) form.reset();",
+      "    if (form && res.ok && (form.dataset.reset !== undefined || form.classList.contains('add-form'))) form.reset();",
       "  } catch (e) {",
       "    return;",
       "  }",
@@ -455,15 +455,18 @@ pub fn fragment_js() -> String {
       "document.addEventListener('submit', function (e) {",
       "  const form = e.target;",
       "  if (!form.dataset || !form.dataset.target) return;",
+      "  if (!document.querySelector(form.dataset.target)) return;",
       "  if (form.dataset.confirm && !window.confirm(form.dataset.confirm)) {",
       "    e.preventDefault();",
       "    return;",
       "  }",
       "  e.preventDefault();",
-      "  swapFragment(form, form.action, {",
-      "    method: 'POST',",
-      "    body: new URLSearchParams(new FormData(form))",
-      "  });",
+      "  const params = new URLSearchParams(new FormData(form));",
+      "  if (form.method.toLowerCase() === 'get') {",
+      "    swapFragment(form, form.action + '?' + params.toString());",
+      "  } else {",
+      "    swapFragment(form, form.action, { method: 'POST', body: params });",
+      "  }",
       "});",
     ],
     "\n",
