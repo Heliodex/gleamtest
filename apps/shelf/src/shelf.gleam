@@ -7,7 +7,6 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
-import gleam/uri
 import glite.{type Connection, Database, RolledBack}
 import glite/decode as row
 import glite/error as glite_error
@@ -37,6 +36,27 @@ const link_pattern = "/links/{id}"
 const delete_link_pattern = "/links/{id}/delete"
 
 const go_pattern = "/go/{id}"
+
+// Field names, defined once: the forms that post them, the hidden inputs that carry the browsing state, and the routes that read them all use these, so a rename cannot leave one side behind.
+const query_name = "q"
+
+const tag_name = "tag"
+
+const page_name = "page"
+
+const url_name = "url"
+
+const title_name = "title"
+
+const tags_name = "tags"
+
+const description_name = "description"
+
+const added_name = "added"
+
+const deleted_name = "deleted"
+
+const id_name = "id"
 
 /// Where the built fragment client tree is served from (see **scripts/build_fragment_client.sh**), relative to this package directory.
 const fragment_client_dir =
@@ -559,24 +579,46 @@ fn html_response(status: Int, body: String) {
   ])
 }
 
+// The browsing state the index keeps in its URL, and in every form that re-renders it. Each field is read with its default, and written only when it differs from that default, so the URL stays short.
+type Browse {
+  Browse(q: String, tag: String, page: Int)
+}
+
+fn query_field() -> ssr_shell.Field(String) {
+  ssr_shell.text_field(query_name, "")
+}
+
+fn tag_field() -> ssr_shell.Field(String) {
+  ssr_shell.text_field(tag_name, "")
+}
+
+fn page_field() -> ssr_shell.Field(Int) {
+  ssr_shell.int_field(page_name, 1)
+}
+
+fn id_field() -> ssr_shell.Field(Int) {
+  ssr_shell.int_field(id_name, -1)
+}
+
+/// Read the browsing state from query or form fields. The search is trimmed and the tag normalised, as the index always has been.
+fn browse_from(params: List(#(String, String))) -> Browse {
+  Browse(
+    q: string.trim(ssr_shell.read(query_field(), params)),
+    tag: normalise_tag(ssr_shell.read(tag_field(), params)),
+    page: ssr_shell.read(page_field(), params),
+  )
+}
+
 /// Build the index URL preserving `q` and `tag`, with `page` included from page 2 onwards.
 fn page_url(q: String, tag: String, page: Int) -> String {
-  let params = case q {
-    "" -> []
-    _ -> [#("q", q)]
-  }
-  let params = case tag {
-    "" -> params
-    _ -> list.append(params, [#("tag", tag)])
-  }
-  let params = case page > 1 {
-    True -> list.append(params, [#("page", int.to_string(page))])
-    False -> params
-  }
-  case params {
-    [] -> index_path
-    _ -> index_path <> "?" <> uri.query_to_string(params)
-  }
+  ssr_shell.url(
+    index_path,
+    list.flatten([
+      ssr_shell.write(query_field(), q),
+      ssr_shell.write(tag_field(), tag),
+      ssr_shell.write(page_field(), page),
+    ]),
+  )
 }
 
 fn host_of(url: String) -> String {
@@ -655,7 +697,9 @@ fn link_card_view(
       html.a(
         [
           attribute.href(
-            ssr_shell.fill_path(link_pattern, [#("id", int.to_string(card.id))]),
+            ssr_shell.fill_path(link_pattern, [
+              #(id_name, int.to_string(card.id)),
+            ]),
           ),
         ],
         [html.text(card.title)],
@@ -679,7 +723,7 @@ fn link_card_view(
       html.a(
         [
           attribute.href(
-            ssr_shell.fill_path(go_pattern, [#("id", int.to_string(card.id))]),
+            ssr_shell.fill_path(go_pattern, [#(id_name, int.to_string(card.id))]),
           ),
         ],
         [
@@ -692,7 +736,7 @@ fn link_card_view(
           attribute.method("post"),
           attribute.action(
             ssr_shell.fill_path(delete_link_pattern, [
-              #("id", int.to_string(card.id)),
+              #(id_name, int.to_string(card.id)),
             ]),
           ),
           attribute.data("target", "#shelf"),
@@ -700,17 +744,17 @@ fn link_card_view(
         [
           html.input([
             attribute.type_("hidden"),
-            attribute.name("q"),
+            attribute.name(query_name),
             attribute.value(q),
           ]),
           html.input([
             attribute.type_("hidden"),
-            attribute.name("tag"),
+            attribute.name(tag_name),
             attribute.value(tag),
           ]),
           html.input([
             attribute.type_("hidden"),
-            attribute.name("page"),
+            attribute.name(page_name),
             attribute.value(int.to_string(page)),
           ]),
           html.button([attribute.type_("submit")], [html.text("delete")]),
@@ -829,7 +873,7 @@ fn index_view(
     _ -> [
       html.input([
         attribute.type_("hidden"),
-        attribute.name("tag"),
+        attribute.name(tag_name),
         attribute.value(tag),
       ]),
     ]
@@ -848,7 +892,7 @@ fn index_view(
         html.label([], [
           html.text("URL "),
           html.input([
-            attribute.name("url"),
+            attribute.name(url_name),
             attribute.type_("url"),
             attribute.placeholder("https://example.com"),
             attribute.required(True),
@@ -857,21 +901,21 @@ fn index_view(
         html.label([], [
           html.text(" Title "),
           html.input([
-            attribute.name("title"),
+            attribute.name(title_name),
             attribute.placeholder("Optional - falls back to the host"),
           ]),
         ]),
         html.label([], [
           html.text(" Tags "),
           html.input([
-            attribute.name("tags"),
+            attribute.name(tags_name),
             attribute.placeholder("wasm, reading, tools"),
           ]),
         ]),
         html.label([], [
           html.text(" Description "),
           html.input([
-            attribute.name("description"),
+            attribute.name(description_name),
             attribute.placeholder("Why is it worth keeping?"),
           ]),
         ]),
@@ -888,7 +932,7 @@ fn index_view(
       ],
       [
         html.input([
-          attribute.name("q"),
+          attribute.name(query_name),
           attribute.type_("search"),
           attribute.placeholder("Search title, URL, or description"),
           attribute.value(q),
@@ -992,7 +1036,9 @@ fn detail_view(detail: LinkDetail, q: String) -> Element(Nil) {
         html.a(
           [
             attribute.href(
-              ssr_shell.fill_path(go_pattern, [#("id", int.to_string(card.id))]),
+              ssr_shell.fill_path(go_pattern, [
+                #(id_name, int.to_string(card.id)),
+              ]),
             ),
           ],
           [
@@ -1004,7 +1050,7 @@ fn detail_view(detail: LinkDetail, q: String) -> Element(Nil) {
             attribute.method("post"),
             attribute.action(
               ssr_shell.fill_path(delete_link_pattern, [
-                #("id", int.to_string(card.id)),
+                #(id_name, int.to_string(card.id)),
               ]),
             ),
           ],
@@ -1176,7 +1222,7 @@ fn field(fields: List(#(String, String)), name: String) -> String {
 fn handle_create(connection: Connection, req: Request(HttpConnection)) {
   ssr_shell.handle_form_outcome_with_request(req, fn(req, fields) {
     let is_hx = ssr_shell.wants_fragment(req)
-    let raw_url = string.trim(field(fields, "url"))
+    let raw_url = string.trim(field(fields, url_name))
     case raw_url {
       "" ->
         case is_hx {
@@ -1200,24 +1246,27 @@ fn handle_create(connection: Connection, req: Request(HttpConnection)) {
         }
       _ -> {
         let url = ensure_scheme(raw_url)
-        let title = case string.trim(field(fields, "title")) {
+        let title = case string.trim(field(fields, title_name)) {
           "" -> host_of(url)
           given -> given
         }
-        let tags = string.split(field(fields, "tags"), ",")
+        let tags = string.split(field(fields, tags_name), ",")
         case
           create_link(
             connection,
             url,
             title,
-            string.trim(field(fields, "description")),
+            string.trim(field(fields, description_name)),
             tags,
           )
         {
           Ok(_) ->
             case is_hx {
               True -> form_fragment(connection, "", "", 1, True, False, "")
-              False -> ssr_shell.RedirectTo(index_path <> "?added=1")
+              False ->
+                ssr_shell.RedirectTo(
+                  ssr_shell.url(index_path, [#(added_name, "1")]),
+                )
             }
           Error(message) ->
             case is_hx {
@@ -1246,14 +1295,15 @@ fn handle_delete(
 ) {
   ssr_shell.handle_form_outcome_with_request(req, fn(req, fields) {
     let is_hx = ssr_shell.wants_fragment(req)
-    let q = string.trim(field(fields, "q"))
-    let tag = normalise_tag(field(fields, "tag"))
-    let page = int.parse(field(fields, "page")) |> result.unwrap(1)
+    let Browse(q:, tag:, page:) = browse_from(fields)
     case delete_link(connection, id) {
       Ok(_) ->
         case is_hx {
           True -> form_fragment(connection, q, tag, page, False, True, "")
-          False -> ssr_shell.RedirectTo(index_path <> "?deleted=1")
+          False ->
+            ssr_shell.RedirectTo(
+              ssr_shell.url(index_path, [#(deleted_name, "1")]),
+            )
         }
       Error(message) ->
         case is_hx {
@@ -1296,12 +1346,9 @@ fn routes(connection: Connection) -> List(ssr_shell.Route) {
   [
     ssr_shell.route("GET", index_path, fn(req, _) {
       let params = ssr_shell.query_params(req)
-      let q = string.trim(ssr_shell.field_value(params, "q", ""))
-      let tag = normalise_tag(ssr_shell.field_value(params, "tag", ""))
-      let page =
-        int.parse(ssr_shell.field_value(params, "page", "")) |> result.unwrap(1)
-      let added = ssr_shell.field_value(params, "added", "") == "1"
-      let deleted = ssr_shell.field_value(params, "deleted", "") == "1"
+      let Browse(q:, tag:, page:) = browse_from(params)
+      let added = ssr_shell.read(ssr_shell.flag_field(added_name), params)
+      let deleted = ssr_shell.read(ssr_shell.flag_field(deleted_name), params)
       case ssr_shell.wants_fragment(req) {
         True ->
           render_index_fragment(
@@ -1326,7 +1373,7 @@ fn routes(connection: Connection) -> List(ssr_shell.Route) {
       handle_create(connection, req)
     }),
     ssr_shell.route("GET", link_pattern, fn(_, params) {
-      case ssr_shell.int_param(params, "id") {
+      case ssr_shell.required(id_field(), params) {
         Error(_) -> text_response(404, "Not found")
         Ok(id) ->
           case link_detail(connection, id) {
@@ -1341,13 +1388,13 @@ fn routes(connection: Connection) -> List(ssr_shell.Route) {
       }
     }),
     ssr_shell.route("POST", delete_link_pattern, fn(req, params) {
-      case ssr_shell.int_param(params, "id") {
+      case ssr_shell.required(id_field(), params) {
         Error(_) -> text_response(404, "Not found")
         Ok(id) -> handle_delete(connection, req, id)
       }
     }),
     ssr_shell.route("GET", go_pattern, fn(_, params) {
-      case ssr_shell.int_param(params, "id") {
+      case ssr_shell.required(id_field(), params) {
         Error(_) -> text_response(404, "Not found")
         Ok(id) -> handle_go(connection, id)
       }

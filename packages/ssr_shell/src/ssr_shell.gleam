@@ -362,24 +362,69 @@ pub fn field_value(
   result.unwrap(list.key_find(params, name), fallback)
 }
 
-/// Read a named value as an integer, with a fallback.
-pub fn int_field(
+/// One named value carried by a URL query, a form body, or a path. Reading gives the default for a missing or malformed value, and writing puts the value into a URL or hidden input only when it differs from the default, so a default is never spelled out twice. An app defines each field once and uses that one definition for every read, link, and hidden input that carries it.
+pub type Field(a) {
+  Field(
+    name: String,
+    default: a,
+    parse: fn(String) -> Result(a, Nil),
+    format: fn(a) -> String,
+  )
+}
+
+/// A free-text field, read as submitted.
+pub fn text_field(name: String, default: String) -> Field(String) {
+  Field(name:, default:, parse: Ok, format: fn(value) { value })
+}
+
+/// A whole-number field.
+pub fn int_field(name: String, default: Int) -> Field(Int) {
+  Field(name:, default:, parse: int.parse, format: int.to_string)
+}
+
+/// A yes/no field, written as `1` when set and left out when clear.
+pub fn flag_field(name: String) -> Field(Bool) {
+  Field(
+    name:,
+    default: False,
+    parse: fn(value) { Ok(value == "1") },
+    format: fn(value) {
+      case value {
+        True -> "1"
+        False -> ""
+      }
+    },
+  )
+}
+
+/// Read a field from query or form name/value pairs, falling back to its default when it is missing or malformed.
+pub fn read(field: Field(a), params: List(#(String, String))) -> a {
+  required(field, params) |> result.unwrap(field.default)
+}
+
+/// Read a field that must be present and well formed, such as the id in a path. A missing or malformed value gives `Error(Nil)`.
+pub fn required(
+  field: Field(a),
   params: List(#(String, String)),
-  name: String,
-  fallback: Int,
-) -> Int {
-  case int.parse(field_value(params, name, "")) {
-    Ok(value) -> value
-    Error(_) -> fallback
+) -> Result(a, Nil) {
+  result.try(list.key_find(params, field.name), field.parse)
+}
+
+/// The name and value pairs that write `value`, empty when it holds the field's default.
+pub fn write(field: Field(a), value: a) -> List(#(String, String)) {
+  let text = field.format(value)
+  case text == field.format(field.default) {
+    True -> []
+    False -> [#(field.name, text)]
   }
 }
 
-/// Read a named path parameter as an integer.
-pub fn int_param(
-  params: List(#(String, String)),
-  name: String,
-) -> Result(Int, Nil) {
-  int.parse(field_value(params, name, ""))
+/// The URL for `path` carrying `pairs` as its query, or `path` alone when there are none.
+pub fn url(path: String, pairs: List(#(String, String))) -> String {
+  case pairs {
+    [] -> path
+    _ -> path <> "?" <> uri.query_to_string(pairs)
+  }
 }
 
 /// Whether this request carries an `HX-Request` header, as sent by the fragment client.

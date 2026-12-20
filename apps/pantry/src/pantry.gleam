@@ -30,6 +30,23 @@ const adjust_item_pattern = "/items/{id}/adjust"
 
 const delete_item_pattern = "/items/{id}/delete"
 
+// Field names, defined once: the forms that post them, the hidden inputs that carry the search, and the routes that read them all use these, so a rename cannot leave one side behind.
+const query_name = "q"
+
+const filter_name = "filter"
+
+const delta_name = "delta"
+
+const item_name = "name"
+
+const shelf_name = "shelf"
+
+const quantity_name = "quantity"
+
+const threshold_name = "threshold"
+
+const id_name = "id"
+
 /// Where the built fragment client tree is served from (see **scripts/build_fragment_client.sh**), relative to this package directory.
 const fragment_client_dir =
   "../../packages/fragment_client/build/dev/javascript/"
@@ -202,19 +219,16 @@ fn group_by_shelf(items: List(Item)) -> List(#(String, List(Item))) {
 }
 
 fn item_view(item: Item, search: String, low_only: Bool) -> Element(a) {
-  let filter_value = case low_only {
-    True -> "low"
-    False -> "all"
-  }
+  let filter_value = low_only_field().format(low_only)
   let hidden_fields = [
     html.input([
       attribute.type_("hidden"),
-      attribute.name("q"),
+      attribute.name(query_name),
       attribute.value(search),
     ]),
     html.input([
       attribute.type_("hidden"),
-      attribute.name("filter"),
+      attribute.name(filter_name),
       attribute.value(filter_value),
     ]),
   ]
@@ -224,7 +238,7 @@ fn item_view(item: Item, search: String, low_only: Bool) -> Element(a) {
         attribute.method("post"),
         attribute.action(
           ssr_shell.fill_path(adjust_item_pattern, [
-            #("id", int.to_string(item.id)),
+            #(id_name, int.to_string(item.id)),
           ]),
         ),
         attribute.data("target", "#pantry"),
@@ -233,7 +247,7 @@ fn item_view(item: Item, search: String, low_only: Bool) -> Element(a) {
         [
           html.input([
             attribute.type_("hidden"),
-            attribute.name("delta"),
+            attribute.name(delta_name),
             attribute.value(delta),
           ]),
           ..hidden_fields
@@ -284,7 +298,7 @@ fn item_view(item: Item, search: String, low_only: Bool) -> Element(a) {
             attribute.method("post"),
             attribute.action(
               ssr_shell.fill_path(delete_item_pattern, [
-                #("id", int.to_string(item.id)),
+                #(id_name, int.to_string(item.id)),
               ]),
             ),
             attribute.data("target", "#pantry"),
@@ -439,7 +453,7 @@ fn page_view(
               html.text("Search the shelves "),
               html.input([
                 attribute.type_("search"),
-                attribute.name("q"),
+                attribute.name(query_name),
                 attribute.value(search),
                 attribute.placeholder("Coffee, oats, milk…"),
                 attribute.autocomplete("off"),
@@ -447,7 +461,7 @@ fn page_view(
             ]),
             html.label([], [
               html.text("Show "),
-              html.select([attribute.name("filter")], [
+              html.select([attribute.name(filter_name)], [
                 html.option(
                   [
                     attribute.value("all"),
@@ -481,7 +495,7 @@ fn page_view(
             html.label([], [
               html.text("New item "),
               html.input([
-                attribute.name("name"),
+                attribute.name(item_name),
                 attribute.required(True),
                 attribute.maxlength(max_name_length),
                 attribute.placeholder("What did you bring home?"),
@@ -491,7 +505,7 @@ fn page_view(
             html.label([], [
               html.text("Shelf "),
               html.input([
-                attribute.name("shelf"),
+                attribute.name(shelf_name),
                 attribute.placeholder("Fridge"),
                 attribute.autocomplete("off"),
               ]),
@@ -500,7 +514,7 @@ fn page_view(
               html.text("Qty "),
               html.input([
                 attribute.type_("number"),
-                attribute.name("quantity"),
+                attribute.name(quantity_name),
                 attribute.value("1"),
                 attribute.min("0"),
                 attribute.max(int.to_string(max_quantity)),
@@ -510,7 +524,7 @@ fn page_view(
               html.text("Low at "),
               html.input([
                 attribute.type_("number"),
-                attribute.name("threshold"),
+                attribute.name(threshold_name),
                 attribute.value("1"),
                 attribute.min("0"),
                 attribute.max(int.to_string(max_quantity)),
@@ -573,7 +587,7 @@ fn field_quantity(
   name: String,
   fallback: Int,
 ) -> Result(Int, Nil) {
-  case string.trim(ssr_shell.field_value(fields, name, "")) {
+  case string.trim(ssr_shell.read(ssr_shell.text_field(name, ""), fields)) {
     "" -> Ok(fallback)
     text ->
       case int.parse(text) {
@@ -587,10 +601,38 @@ fn field_quantity(
   }
 }
 
+fn query_field() -> ssr_shell.Field(String) {
+  ssr_shell.text_field(query_name, "")
+}
+
+/// The low-stock filter, written as `low` when set. Showing everything is the default, so `all` is never written into a form or URL.
+fn low_only_field() -> ssr_shell.Field(Bool) {
+  ssr_shell.Field(
+    name: filter_name,
+    default: False,
+    parse: fn(value) { Ok(value == "low") },
+    format: fn(low_only) {
+      case low_only {
+        True -> "low"
+        False -> "all"
+      }
+    },
+  )
+}
+
+fn delta_field() -> ssr_shell.Field(Int) {
+  ssr_shell.int_field(delta_name, 0)
+}
+
+fn id_field() -> ssr_shell.Field(Int) {
+  ssr_shell.int_field(id_name, -1)
+}
+
+/// Read the search text and the low-stock filter from query or form fields.
 fn search_params(fields: List(#(String, String))) -> #(String, Bool) {
   #(
-    string.trim(ssr_shell.field_value(fields, "q", "")),
-    ssr_shell.field_value(fields, "filter", "") == "low",
+    string.trim(ssr_shell.read(query_field(), fields)),
+    ssr_shell.read(low_only_field(), fields),
   )
 }
 
@@ -643,14 +685,17 @@ fn form_outcome(is_hx: Bool, html: String) -> ssr_shell.FormOutcome {
 fn handle_add(connection: Connection, req: Request(HttpConnection)) {
   ssr_shell.handle_form_outcome_with_request(req, fn(req, fields) {
     let is_hx = ssr_shell.wants_fragment(req)
-    let name = string.trim(ssr_shell.field_value(fields, "name", ""))
-    let shelf = case string.trim(ssr_shell.field_value(fields, "shelf", "")) {
+    let name =
+      string.trim(ssr_shell.read(ssr_shell.text_field(item_name, ""), fields))
+    let shelf = case
+      string.trim(ssr_shell.read(ssr_shell.text_field(shelf_name, ""), fields))
+    {
       "" -> "Other"
       trimmed -> trimmed
     }
     let outcome = case
-      field_quantity(fields, "quantity", 1),
-      field_quantity(fields, "threshold", 1)
+      field_quantity(fields, quantity_name, 1),
+      field_quantity(fields, threshold_name, 1)
     {
       Error(_), _ ->
         Error(#(422, "Quantity must be a whole number between 0 and 9999"))
@@ -695,9 +740,7 @@ fn handle_adjust(
   ssr_shell.handle_form_outcome_with_request(req, fn(req, fields) {
     let is_hx = ssr_shell.wants_fragment(req)
     let #(search, low_only) = search_params(fields)
-    let outcome = case
-      int.parse(string.trim(ssr_shell.field_value(fields, "delta", "")))
-    {
+    let outcome = case ssr_shell.required(delta_field(), fields) {
       Ok(delta) ->
         result.map_error(adjust_item(connection, id, delta), fn(message) {
           #(500, "Could not update that item: " <> message)
@@ -799,13 +842,13 @@ fn routes(connection: Connection) -> List(ssr_shell.Route) {
       handle_add(connection, req)
     }),
     ssr_shell.route("POST", adjust_item_pattern, fn(req, params) {
-      case ssr_shell.int_param(params, "id") {
+      case ssr_shell.required(id_field(), params) {
         Ok(id) -> handle_adjust(connection, req, id)
         Error(_) -> ssr_shell.string_response(404, "Not found", [])
       }
     }),
     ssr_shell.route("POST", delete_item_pattern, fn(req, params) {
-      case ssr_shell.int_param(params, "id") {
+      case ssr_shell.required(id_field(), params) {
         Ok(id) -> handle_delete(connection, req, id)
         Error(_) -> ssr_shell.string_response(404, "Not found", [])
       }
