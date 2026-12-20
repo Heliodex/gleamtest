@@ -60,7 +60,7 @@ fn app_routes(store: Store, today: String) -> List(ssr_shell.Route) {
           )
       }
     }),
-    ssr_shell.route("POST", "/todos/add", fn(req, _) {
+    ssr_shell.route("POST", page.add_todo_path, fn(req, _) {
       handle_todo_form(req, today, fn(fields) {
         let request = page.add_todo_request_from_fields(fields)
         to_result_message(todo_store.add_todo(
@@ -73,7 +73,7 @@ fn app_routes(store: Store, today: String) -> List(ssr_shell.Route) {
         ))
       })
     }),
-    ssr_shell.route("POST", "/todos/edit", fn(req, _) {
+    ssr_shell.route("POST", page.edit_todo_path, fn(req, _) {
       handle_todo_form(req, today, fn(fields) {
         let request = page.edit_todo_request_from_fields(fields)
         to_result_message(todo_store.edit_todo(
@@ -86,7 +86,7 @@ fn app_routes(store: Store, today: String) -> List(ssr_shell.Route) {
         ))
       })
     }),
-    ssr_shell.route("POST", "/todos/toggle", fn(req, _) {
+    ssr_shell.route("POST", page.toggle_todo_path, fn(req, _) {
       handle_todo_form(req, today, fn(fields) {
         to_result_message(todo_store.toggle_todo(
           store,
@@ -94,7 +94,7 @@ fn app_routes(store: Store, today: String) -> List(ssr_shell.Route) {
         ))
       })
     }),
-    ssr_shell.route("POST", "/todos/delete", fn(req, _) {
+    ssr_shell.route("POST", page.delete_todo_path, fn(req, _) {
       handle_todo_form(req, today, fn(fields) {
         to_result_message(todo_store.delete_todo(
           store,
@@ -102,7 +102,7 @@ fn app_routes(store: Store, today: String) -> List(ssr_shell.Route) {
         ))
       })
     }),
-    ssr_shell.route("POST", "/todos/move", fn(req, _) {
+    ssr_shell.route("POST", page.move_todo_path, fn(req, _) {
       handle_todo_form(req, today, fn(fields) {
         to_result_message(todo_store.move_todo(
           store,
@@ -111,7 +111,7 @@ fn app_routes(store: Store, today: String) -> List(ssr_shell.Route) {
         ))
       })
     }),
-    ssr_shell.route("POST", "/projects/add", fn(req, _) {
+    ssr_shell.route("POST", page.add_project_path, fn(req, _) {
       handle_todo_form(req, today, fn(fields) {
         to_result_message(todo_store.add_project(
           store,
@@ -119,7 +119,7 @@ fn app_routes(store: Store, today: String) -> List(ssr_shell.Route) {
         ))
       })
     }),
-    ssr_shell.route("POST", "/projects/delete", fn(req, _) {
+    ssr_shell.route("POST", page.delete_project_path, fn(req, _) {
       handle_todo_form(req, today, fn(fields) {
         to_result_message(todo_store.delete_project(
           store,

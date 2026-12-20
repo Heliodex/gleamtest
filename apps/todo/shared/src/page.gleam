@@ -127,6 +127,21 @@ pub const id_field = "id"
 
 pub const index_field = "index"
 
+/// Form action paths, used by the view's forms and the server's routes, so a rename is made once and cannot drift into a 404.
+pub const add_todo_path = "/todos/add"
+
+pub const edit_todo_path = "/todos/edit"
+
+pub const toggle_todo_path = "/todos/toggle"
+
+pub const delete_todo_path = "/todos/delete"
+
+pub const move_todo_path = "/todos/move"
+
+pub const add_project_path = "/projects/add"
+
+pub const delete_project_path = "/projects/delete"
+
 /// Read an integer field out of submitted form data, falling back when it's missing or not an integer – form data is untrusted input on both paths.
 pub fn field_int(
   fields: List(#(String, String)),
@@ -245,7 +260,7 @@ pub fn view(model: Model) -> Element(Message) {
       [
         attribute.class("add-form"),
         attribute.method("post"),
-        attribute.action("/todos/add"),
+        attribute.action(add_todo_path),
         event.on_submit(UserSubmittedAddForm),
       ],
       [
@@ -466,7 +481,7 @@ fn view_projects(model: Model) -> Element(Message) {
         [
           attribute.class("project-delete"),
           attribute.method("post"),
-          attribute.action("/projects/delete"),
+          attribute.action(delete_project_path),
           event.on_submit(UserSubmittedDeleteProjectForm),
         ],
         [
@@ -495,7 +510,7 @@ fn view_projects(model: Model) -> Element(Message) {
       [
         attribute.class("project-add"),
         attribute.method("post"),
-        attribute.action("/projects/add"),
+        attribute.action(add_project_path),
         event.on_submit(UserSubmittedAddProjectForm),
       ],
       [
@@ -816,7 +831,7 @@ fn view_move_buttons(
     [
       attribute.class("todo__move"),
       attribute.method("post"),
-      attribute.action("/todos/move"),
+      attribute.action(move_todo_path),
       event.on_submit(UserSubmittedMoveForm),
     ],
     [
@@ -860,7 +875,7 @@ fn view_edit_form(busy: Bool, task: Todo) -> Element(Message) {
       [
         attribute.class("todo__edit-form"),
         attribute.method("post"),
-        attribute.action("/todos/edit"),
+        attribute.action(edit_todo_path),
         event.on_submit(UserSubmittedEditForm),
       ],
       [
@@ -974,7 +989,7 @@ fn view_todo(
       html.form(
         [
           attribute.method("post"),
-          attribute.action("/todos/toggle"),
+          attribute.action(toggle_todo_path),
           event.on_submit(UserSubmittedToggleForm),
         ],
         [
@@ -991,7 +1006,7 @@ fn view_todo(
       html.form(
         [
           attribute.method("post"),
-          attribute.action("/todos/delete"),
+          attribute.action(delete_todo_path),
           event.on_submit(UserSubmittedDeleteForm),
         ],
         [
