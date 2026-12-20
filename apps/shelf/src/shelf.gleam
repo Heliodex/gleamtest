@@ -1,6 +1,5 @@
-//// The Gleam counterpart of the wt shelf example: a server-only app that shelves links with tags, searches them, and records a click every time a link is visited through `/go/{id}`. There is no client package, because the pages are rendered on the server and forms are plain posts.
+//// The Gleam counterpart of the wt shelf example: a server-only app that shelves links with tags, searches them, and records a click every time a link is visited through `/go/{id}`. There is no client package, because the pages are rendered on the server and forms keep working as plain posts, progressively enhanced by the shared fragment script when JavaScript runs.
 
-import gleam/bit_array
 import gleam/http/request.{type Request}
 import gleam/int
 import gleam/json
@@ -615,6 +614,7 @@ fn render_page(title: String, view: Element(Nil)) -> String {
     view,
     [
       html.style([], css),
+      ssr_shell.fragment_script_tag(),
     ],
   )
 }
@@ -625,7 +625,12 @@ fn tag_chip(tag: String, q: String) -> Element(Nil) {
   ])
 }
 
-fn link_card_view(card: LinkCard, q: String) -> Element(Nil) {
+fn link_card_view(
+  card: LinkCard,
+  q: String,
+  tag: String,
+  page: Int,
+) -> Element(Nil) {
   let last_clicked = case card.last_clicked_at {
     Some(at) -> "last clicked " <> at
     None -> "never clicked"
@@ -659,14 +664,33 @@ fn link_card_view(card: LinkCard, q: String) -> Element(Nil) {
         [
           attribute.method("post"),
           attribute.action("/links/" <> int.to_string(card.id) <> "/delete"),
+          attribute.data("target", "#shelf"),
         ],
-        [html.button([attribute.type_("submit")], [html.text("delete")])],
+        [
+          html.input([
+            attribute.type_("hidden"),
+            attribute.name("q"),
+            attribute.value(q),
+          ]),
+          html.input([
+            attribute.type_("hidden"),
+            attribute.name("tag"),
+            attribute.value(tag),
+          ]),
+          html.input([
+            attribute.type_("hidden"),
+            attribute.name("page"),
+            attribute.value(int.to_string(page)),
+          ]),
+          html.button([attribute.type_("submit")], [html.text("delete")]),
+        ],
       ),
     ]),
   ])
 }
 
-fn index_view(
+/// The swappable part of the index: flashes, the clear-tag link, tag counts, the cards, and pagination. This is the content of `#shelf`, both inside the full page and on its own as a fragment response.
+fn index_fragment_view(
   links: List(LinkCard),
   tags: List(TagCount),
   q: String,
@@ -710,7 +734,7 @@ fn index_view(
         html.text("No links match this view."),
       ]),
     ]
-    _ -> list.map(links, fn(card) { link_card_view(card, q) })
+    _ -> list.map(links, fn(card) { link_card_view(card, q, tag, page) })
   }
   let prev = case page > 1 {
     True -> [
@@ -733,61 +757,6 @@ fn index_view(
         html.text("tag: #" <> tag),
       ])
   }
-  let hidden_tag = case tag {
-    "" -> []
-    _ -> [
-      html.input([
-        attribute.type_("hidden"),
-        attribute.name("tag"),
-        attribute.value(tag),
-      ]),
-    ]
-  }
-  let add_form =
-    html.form([attribute.method("post"), attribute.action("/links")], [
-      html.h2([], [html.text("Add a link")]),
-      html.label([], [
-        html.text("URL "),
-        html.input([
-          attribute.name("url"),
-          attribute.type_("url"),
-          attribute.placeholder("https://example.com"),
-          attribute.required(True),
-        ]),
-      ]),
-      html.label([], [
-        html.text(" Title "),
-        html.input([
-          attribute.name("title"),
-          attribute.placeholder("Optional - falls back to the host"),
-        ]),
-      ]),
-      html.label([], [
-        html.text(" Tags "),
-        html.input([
-          attribute.name("tags"),
-          attribute.placeholder("wasm, reading, tools"),
-        ]),
-      ]),
-      html.label([], [
-        html.text(" Description "),
-        html.input([
-          attribute.name("description"),
-          attribute.placeholder("Why is it worth keeping?"),
-        ]),
-      ]),
-      html.button([attribute.type_("submit")], [html.text("Add to shelf")]),
-    ])
-  let search_form =
-    html.form([attribute.method("get"), attribute.action("/")], [
-      html.input([
-        attribute.name("q"),
-        attribute.type_("search"),
-        attribute.placeholder("Search title, URL, or description"),
-        attribute.value(q),
-      ]),
-      ..hidden_tag
-    ])
   let pagination =
     html.p([], [
       html.text(
@@ -800,22 +769,124 @@ fn index_view(
       ),
       ..prev
     ])
-  let children =
+  element.fragment(
     list.flatten([
-      [
-        html.h1([], [html.text("Link Shelf")]),
-        html.p([], [
-          html.text("A small, searchable shelf for the links worth keeping."),
-        ]),
-      ],
       flashes,
-      [add_form, search_form, clear],
-      [html.h2([], [html.text("Tags")]), html.p([], tag_list)],
+      [clear, html.h2([], [html.text("Tags")]), html.p([], tag_list)],
       cards,
       [pagination],
       next,
-    ])
-  html.main([], children)
+    ]),
+  )
+}
+
+/// The full index page: the heading and the add and search forms stay put, and the fragment sits in `#shelf`, the element the fragment script swaps into.
+fn index_view(
+  links: List(LinkCard),
+  tags: List(TagCount),
+  q: String,
+  tag: String,
+  page: Int,
+  pages: Int,
+  total: Int,
+  added: Bool,
+  deleted: Bool,
+  error: String,
+) -> Element(Nil) {
+  let hidden_tag = case tag {
+    "" -> []
+    _ -> [
+      html.input([
+        attribute.type_("hidden"),
+        attribute.name("tag"),
+        attribute.value(tag),
+      ]),
+    ]
+  }
+  let add_form =
+    html.form(
+      [
+        attribute.class("add-form"),
+        attribute.method("post"),
+        attribute.action("/links"),
+        attribute.data("target", "#shelf"),
+        attribute.data("reset", "true"),
+      ],
+      [
+        html.h2([], [html.text("Add a link")]),
+        html.label([], [
+          html.text("URL "),
+          html.input([
+            attribute.name("url"),
+            attribute.type_("url"),
+            attribute.placeholder("https://example.com"),
+            attribute.required(True),
+          ]),
+        ]),
+        html.label([], [
+          html.text(" Title "),
+          html.input([
+            attribute.name("title"),
+            attribute.placeholder("Optional - falls back to the host"),
+          ]),
+        ]),
+        html.label([], [
+          html.text(" Tags "),
+          html.input([
+            attribute.name("tags"),
+            attribute.placeholder("wasm, reading, tools"),
+          ]),
+        ]),
+        html.label([], [
+          html.text(" Description "),
+          html.input([
+            attribute.name("description"),
+            attribute.placeholder("Why is it worth keeping?"),
+          ]),
+        ]),
+        html.button([attribute.type_("submit")], [html.text("Add to shelf")]),
+      ],
+    )
+  let search_form =
+    html.form(
+      [
+        attribute.method("get"),
+        attribute.action("/"),
+        attribute.data("target", "#shelf"),
+        attribute.data("fragment-search", "true"),
+      ],
+      [
+        html.input([
+          attribute.name("q"),
+          attribute.type_("search"),
+          attribute.placeholder("Search title, URL, or description"),
+          attribute.value(q),
+        ]),
+        ..hidden_tag
+      ],
+    )
+  html.main([], [
+    html.h1([], [html.text("Link Shelf")]),
+    html.p([], [
+      html.text("A small, searchable shelf for the links worth keeping."),
+    ]),
+    add_form,
+    search_form,
+    html.div([attribute.id("shelf")], [
+      index_fragment_view(
+        links,
+        tags,
+        q,
+        tag,
+        page,
+        pages,
+        total,
+        added,
+        deleted,
+        error,
+      ),
+    ]),
+  ])
 }
 
 fn detail_view(detail: LinkDetail, q: String) -> Element(Nil) {
@@ -910,16 +981,13 @@ fn detail_view(detail: LinkDetail, q: String) -> Element(Nil) {
   ])
 }
 
-fn render_index(
+/// Load 1 page of the index: the links, the tags, the clamped page, the page count, and the total.
+fn load_index(
   connection: Connection,
-  status: Int,
   q: String,
   tag: String,
   page: Int,
-  added: Bool,
-  deleted: Bool,
-  error: String,
-) {
+) -> Result(#(List(LinkCard), List(TagCount), Int, Int, Int), String) {
   case
     list_links(connection, q, tag, page, page_size),
     list_tags(connection, q)
@@ -927,7 +995,27 @@ fn render_index(
     Ok(#(links, total)), Ok(tags) -> {
       let pages = int.max(1, { total + page_size - 1 } / page_size)
       let page = int.min(int.max(page, 1), pages)
-      let view =
+      Ok(#(links, tags, page, pages, total))
+    }
+    Error(message), _ -> Error("load shelf: " <> message)
+    _, Error(message) -> Error("load tags: " <> message)
+  }
+}
+
+/// The full index page as HTML, for native posts and page loads.
+fn index_page_html(
+  connection: Connection,
+  q: String,
+  tag: String,
+  page: Int,
+  added: Bool,
+  deleted: Bool,
+  error: String,
+) -> Result(String, String) {
+  case load_index(connection, q, tag, page) {
+    Ok(#(links, tags, page, pages, total)) ->
+      Ok(render_page(
+        "Link Shelf",
         index_view(
           links,
           tags,
@@ -939,11 +1027,102 @@ fn render_index(
           added,
           deleted,
           error,
-        )
-      html_response(status, render_page("Link Shelf", view))
-    }
-    Error(message), _ -> text_response(500, "load shelf: " <> message)
-    _, Error(message) -> text_response(500, "load tags: " <> message)
+        ),
+      ))
+    Error(message) -> Error(message)
+  }
+}
+
+/// The index fragment as HTML, for fragment requests from the enhanced forms.
+fn index_fragment_html(
+  connection: Connection,
+  q: String,
+  tag: String,
+  page: Int,
+  added: Bool,
+  deleted: Bool,
+  error: String,
+) -> Result(String, String) {
+  case load_index(connection, q, tag, page) {
+    Ok(#(links, tags, page, pages, total)) ->
+      Ok(
+        element.to_string(index_fragment_view(
+          links,
+          tags,
+          q,
+          tag,
+          page,
+          pages,
+          total,
+          added,
+          deleted,
+          error,
+        )),
+      )
+    Error(message) -> Error(message)
+  }
+}
+
+fn render_index(
+  connection: Connection,
+  status: Int,
+  q: String,
+  tag: String,
+  page: Int,
+  added: Bool,
+  deleted: Bool,
+  error: String,
+) {
+  case index_page_html(connection, q, tag, page, added, deleted, error) {
+    Ok(html) -> html_response(status, html)
+    Error(message) -> text_response(500, message)
+  }
+}
+
+fn render_index_fragment(
+  connection: Connection,
+  status: Int,
+  q: String,
+  tag: String,
+  page: Int,
+  added: Bool,
+  deleted: Bool,
+  error: String,
+) {
+  case index_fragment_html(connection, q, tag, page, added, deleted, error) {
+    Ok(html) -> html_response(status, html)
+    Error(message) -> text_response(500, message)
+  }
+}
+
+/// The index fragment as a successful form outcome. A load failure answers plain 500 text, which the fragment script leaves unswapped.
+fn form_fragment(
+  connection: Connection,
+  q: String,
+  tag: String,
+  page: Int,
+  added: Bool,
+  deleted: Bool,
+  error: String,
+) -> ssr_shell.FormOutcome {
+  case index_fragment_html(connection, q, tag, page, added, deleted, error) {
+    Ok(html) -> ssr_shell.Fragment(html)
+    Error(message) -> ssr_shell.Failure(500, [], message)
+  }
+}
+
+/// The index fragment carrying an error flash, with the `X-Form-Error` header the fragment script swaps on. A load failure answers plain 500 text instead.
+fn form_fragment_error(
+  connection: Connection,
+  q: String,
+  tag: String,
+  page: Int,
+  error: String,
+  status: Int,
+) -> ssr_shell.FormOutcome {
+  case index_fragment_html(connection, q, tag, page, False, False, error) {
+    Ok(html) -> ssr_shell.Failure(status, [#("X-Form-Error", "true")], html)
+    Error(message) -> ssr_shell.Failure(500, [], message)
   }
 }
 
@@ -951,23 +1130,20 @@ fn field(fields: List(#(String, String)), name: String) -> String {
   result.unwrap(list.key_find(fields, name), "")
 }
 
+/// Add a link from the posted fields. Fragment requests get the refreshed fragment (a 422 fragment with the error flash when the URL is empty, so the typed form survives); native posts keep the redirect-after-post and the 400 page.
 fn handle_create(connection: Connection, req: Request(HttpConnection)) {
-  case mist.read_body(req, 1_000_000) {
-    Error(_) -> text_response(400, "Failed to read request body")
-    Ok(req) ->
-      case bit_array.to_string(req.body) {
-        Error(_) -> text_response(400, "Request body is not valid UTF-8")
-        Ok(body) -> {
-          let fields = case uri.parse_query(body) {
-            Ok(fields) -> fields
-            Error(_) -> []
-          }
-          let raw_url = string.trim(field(fields, "url"))
-          case raw_url {
-            "" ->
-              render_index(
+  ssr_shell.handle_form_outcome_with_request(req, fn(req, fields) {
+    let is_hx = ssr_shell.wants_fragment(req)
+    let raw_url = string.trim(field(fields, "url"))
+    case raw_url {
+      "" ->
+        case is_hx {
+          True ->
+            form_fragment_error(connection, "", "", 1, "URL is required", 422)
+          False ->
+            case
+              index_page_html(
                 connection,
-                400,
                 "",
                 "",
                 1,
@@ -975,41 +1151,81 @@ fn handle_create(connection: Connection, req: Request(HttpConnection)) {
                 False,
                 "URL is required",
               )
-            _ -> {
-              let url = ensure_scheme(raw_url)
-              let title = case string.trim(field(fields, "title")) {
-                "" -> host_of(url)
-                given -> given
-              }
-              let tags = string.split(field(fields, "tags"), ",")
-              case
-                create_link(
-                  connection,
-                  url,
-                  title,
-                  string.trim(field(fields, "description")),
-                  tags,
-                )
-              {
-                Ok(_) -> ssr_shell.redirect("/?added=1")
-                Error(message) -> text_response(500, "add link: " <> message)
-              }
+            {
+              Ok(html) -> ssr_shell.Failure(400, [], html)
+              Error(message) -> ssr_shell.Failure(500, [], message)
             }
-          }
+        }
+      _ -> {
+        let url = ensure_scheme(raw_url)
+        let title = case string.trim(field(fields, "title")) {
+          "" -> host_of(url)
+          given -> given
+        }
+        let tags = string.split(field(fields, "tags"), ",")
+        case
+          create_link(
+            connection,
+            url,
+            title,
+            string.trim(field(fields, "description")),
+            tags,
+          )
+        {
+          Ok(_) ->
+            case is_hx {
+              True -> form_fragment(connection, "", "", 1, True, False, "")
+              False -> ssr_shell.RedirectTo("/?added=1")
+            }
+          Error(message) ->
+            case is_hx {
+              True ->
+                form_fragment_error(
+                  connection,
+                  "",
+                  "",
+                  1,
+                  "add link: " <> message,
+                  500,
+                )
+              False -> ssr_shell.Failure(500, [], "add link: " <> message)
+            }
         }
       }
-  }
+    }
+  })
 }
 
+/// Delete a link. The card forms carry the current search, tag, and page as hidden fields, so a fragment request gets the same view minus the link; the detail page form carries none and posts natively, so it keeps the redirect to the index.
 fn handle_delete(
   connection: Connection,
   req: Request(HttpConnection),
   id: Int,
 ) {
-  ssr_shell.handle_form_outcome_with_request(req, fn(_, _) {
+  ssr_shell.handle_form_outcome_with_request(req, fn(req, fields) {
+    let is_hx = ssr_shell.wants_fragment(req)
+    let q = string.trim(field(fields, "q"))
+    let tag = normalise_tag(field(fields, "tag"))
+    let page = int.parse(field(fields, "page")) |> result.unwrap(1)
     case delete_link(connection, id) {
-      Ok(_) -> ssr_shell.RedirectTo("/?deleted=1")
-      Error(message) -> ssr_shell.Failure(500, [], "delete link: " <> message)
+      Ok(_) ->
+        case is_hx {
+          True -> form_fragment(connection, q, tag, page, False, True, "")
+          False -> ssr_shell.RedirectTo("/?deleted=1")
+        }
+      Error(message) ->
+        case is_hx {
+          True ->
+            form_fragment_error(
+              connection,
+              q,
+              tag,
+              page,
+              "delete link: " <> message,
+              500,
+            )
+          False -> ssr_shell.Failure(500, [], "delete link: " <> message)
+        }
     }
   })
 }
@@ -1042,21 +1258,30 @@ fn routes(connection: Connection) -> List(ssr_shell.Route) {
       let tag = normalise_tag(ssr_shell.field_value(params, "tag", ""))
       let page =
         int.parse(ssr_shell.field_value(params, "page", "")) |> result.unwrap(1)
-      render_index(
-        connection,
-        200,
-        q,
-        tag,
-        page,
-        ssr_shell.field_value(params, "added", "") == "1",
-        ssr_shell.field_value(params, "deleted", "") == "1",
-        "",
-      )
+      let added = ssr_shell.field_value(params, "added", "") == "1"
+      let deleted = ssr_shell.field_value(params, "deleted", "") == "1"
+      case ssr_shell.wants_fragment(req) {
+        True ->
+          render_index_fragment(
+            connection,
+            200,
+            q,
+            tag,
+            page,
+            added,
+            deleted,
+            "",
+          )
+        False -> render_index(connection, 200, q, tag, page, added, deleted, "")
+      }
     }),
     ssr_shell.route("GET", "/styles.css", fn(_, _) {
       ssr_shell.string_response(200, ssr_shell.base_css(), [
         #("Content-Type", "text/css; charset=utf-8"),
       ])
+    }),
+    ssr_shell.route("GET", "/static/fragment-swap.js", fn(req, _) {
+      ssr_shell.serve_fragment_js(req)
     }),
     ssr_shell.route("POST", "/links", fn(req, _) {
       handle_create(connection, req)
