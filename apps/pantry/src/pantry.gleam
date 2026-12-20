@@ -663,7 +663,7 @@ fn render_response(
   ])
 }
 
-fn handle_get_page(connection: Connection, req: Request(HttpConnection)) {
+fn handle_get_page(connection: Connection, req: Request(body)) {
   let fields = ssr_shell.query_params(req)
   let #(search, low_only) = search_params(fields)
   render_response(
@@ -682,8 +682,12 @@ fn form_outcome(is_hx: Bool, html: String) -> ssr_shell.FormOutcome {
   }
 }
 
-fn handle_add(connection: Connection, req: Request(HttpConnection)) {
-  ssr_shell.handle_form_outcome_with_request(req, fn(req, fields) {
+fn handle_add(
+  connection: Connection,
+  req: Request(body),
+  fields: List(#(String, String)),
+) {
+  ssr_shell.form_response(req, fields, fn(req, fields) {
     let is_hx = ssr_shell.wants_fragment(req)
     let name =
       string.trim(ssr_shell.read(ssr_shell.text_field(item_name, ""), fields))
@@ -734,10 +738,11 @@ fn handle_add(connection: Connection, req: Request(HttpConnection)) {
 
 fn handle_adjust(
   connection: Connection,
-  req: Request(HttpConnection),
+  req: Request(body),
   id: Int,
+  fields: List(#(String, String)),
 ) {
-  ssr_shell.handle_form_outcome_with_request(req, fn(req, fields) {
+  ssr_shell.form_response(req, fields, fn(req, fields) {
     let is_hx = ssr_shell.wants_fragment(req)
     let #(search, low_only) = search_params(fields)
     let outcome = case ssr_shell.required(delta_field(), fields) {
@@ -771,10 +776,11 @@ fn handle_adjust(
 
 fn handle_delete(
   connection: Connection,
-  req: Request(HttpConnection),
+  req: Request(body),
   id: Int,
+  fields: List(#(String, String)),
 ) {
-  ssr_shell.handle_form_outcome_with_request(req, fn(req, fields) {
+  ssr_shell.form_response(req, fields, fn(req, fields) {
     let is_hx = ssr_shell.wants_fragment(req)
     let #(search, low_only) = search_params(fields)
     let outcome =
@@ -827,7 +833,7 @@ fn render_html_for_form(
   }
 }
 
-fn routes(connection: Connection) -> List(ssr_shell.Route) {
+fn routes(connection: Connection) -> List(ssr_shell.Route(body)) {
   [
     ssr_shell.route("GET", "/", fn(req, _) { handle_get_page(connection, req) }),
     ssr_shell.route("GET", items_path, fn(req, _) {
@@ -838,18 +844,18 @@ fn routes(connection: Connection) -> List(ssr_shell.Route) {
         #("Content-Type", "text/css; charset=utf-8"),
       ])
     }),
-    ssr_shell.route("POST", items_path, fn(req, _) {
-      handle_add(connection, req)
+    ssr_shell.form_route("POST", items_path, fn(req, _, fields) {
+      handle_add(connection, req, fields)
     }),
-    ssr_shell.route("POST", adjust_item_pattern, fn(req, params) {
+    ssr_shell.form_route("POST", adjust_item_pattern, fn(req, params, fields) {
       case ssr_shell.required(id_field(), params) {
-        Ok(id) -> handle_adjust(connection, req, id)
+        Ok(id) -> handle_adjust(connection, req, id, fields)
         Error(_) -> ssr_shell.string_response(404, "Not found", [])
       }
     }),
-    ssr_shell.route("POST", delete_item_pattern, fn(req, params) {
+    ssr_shell.form_route("POST", delete_item_pattern, fn(req, params, fields) {
       case ssr_shell.required(id_field(), params) {
-        Ok(id) -> handle_delete(connection, req, id)
+        Ok(id) -> handle_delete(connection, req, id, fields)
         Error(_) -> ssr_shell.string_response(404, "Not found", [])
       }
     }),
@@ -859,6 +865,17 @@ fn routes(connection: Connection) -> List(ssr_shell.Route) {
 fn handle_request(connection: Connection, req: Request(HttpConnection)) {
   // Unmatched paths fall through to the built fragment client tree, so its modules resolve; anything that is not a module still answers 404 there.
   ssr_shell.dispatch(routes(connection), req, fn(req) {
+    ssr_shell.serve_module(req, fragment_client_dir)
+  })
+}
+
+/// The app's HTTP-level core, which the socket also goes through: the same routes and form handling, given a request and the fields its form body carried. Tests call this to exercise method and path to response, with no socket.
+pub fn respond(
+  connection: Connection,
+  req: Request(body),
+  fields: List(#(String, String)),
+) {
+  ssr_shell.respond(routes(connection), req, fields, fn(req) {
     ssr_shell.serve_module(req, fragment_client_dir)
   })
 }

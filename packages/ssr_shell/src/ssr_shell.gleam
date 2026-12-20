@@ -37,6 +37,32 @@ pub fn redirect(location: String) -> Response(ResponseData) {
   string_response(302, "", [#("Location", location)])
 }
 
+/// The body of a response, as text, or `""` for a file or a stream. Lets tests read what `respond` answered, without a socket.
+pub fn body_text(response: Response(ResponseData)) -> String {
+  case response.body {
+    mist.Bytes(data) ->
+      data
+      |> bytes_tree.to_bit_array
+      |> bit_array.to_string
+      |> result.unwrap("")
+    _ -> ""
+  }
+}
+
+/// The value of a response header, matched without regard to case, or `Error(Nil)` when it is absent.
+pub fn header(
+  response: Response(ResponseData),
+  name: String,
+) -> Result(String, Nil) {
+  let wanted = string.lowercase(name)
+  list.find_map(response.headers, fn(pair) {
+    case string.lowercase(pair.0) == wanted {
+      True -> Ok(pair.1)
+      False -> Error(Nil)
+    }
+  })
+}
+
 pub fn load_file(filename, headers) {
   case simplifile.read(filename) {
     Ok(content) -> string_response(200, content, headers)
@@ -144,7 +170,7 @@ pub fn page_shell_with_head(
 
 /// Serve a JavaScript module file from `base_dir`: the requested `.mjs` path is appended to the directory, and paths with a parent-directory segment are rejected, so the directory cannot be escaped.
 pub fn serve_module(
-  req: Request(Connection),
+  req: Request(body),
   base_dir: String,
 ) -> Response(ResponseData) {
   case string.ends_with(req.path, ".mjs") {
@@ -160,28 +186,6 @@ pub fn serve_module(
   }
 }
 
-/// The no-JavaScript form path: parse the posted fields, run `action`, and answer with the HTML page it returns. With JavaScript the submits are intercepted client-side and this handler is never hit. A failed action is answered with status 500 and its message.
-pub fn handle_form(
-  req: Request(Connection),
-  action: fn(List(#(String, String))) -> Result(String, String),
-) -> Response(ResponseData) {
-  handle_form_with_request(req, fn(_req, fields) { action(fields) })
-}
-
-/// Like `handle_form`, but the action also receives the request, so it can negotiate on headers, such as answering a fragment to HX-Request requests and the full page otherwise.
-pub fn handle_form_with_request(
-  req: Request(Connection),
-  action: fn(Request(Connection), List(#(String, String))) ->
-    Result(String, String),
-) -> Response(ResponseData) {
-  handle_form_outcome_with_request(req, fn(r, fields) {
-    case action(r, fields) {
-      Ok(html) -> Page(html)
-      Error(message) -> Failure(500, [], message)
-    }
-  })
-}
-
 /// What a form action answers with: a full page or a fragment (both 200 HTML), a redirect, or a failure with its own status and headers, such as a 422 fragment with an `X-Form-Error` header.
 pub type FormOutcome {
   Page(html: String)
@@ -190,71 +194,87 @@ pub type FormOutcome {
   Failure(status: Int, headers: List(#(String, String)), body: String)
 }
 
-/// Like `handle_form_with_request`, but the action returns a `FormOutcome`, so it can redirect after a post or fail with a custom status, headers, and an HTML body, such as a validation fragment.
-pub fn handle_form_outcome_with_request(
-  req: Request(Connection),
-  action: fn(Request(Connection), List(#(String, String))) -> FormOutcome,
+/// The response for a form submission whose fields have been read. This is the no-JavaScript form path: the action parses the posted fields and answers with the page, fragment, redirect, or failure it produces. With JavaScript the submits are intercepted client-side and this handler is never hit. Being pure, it lets an app test each outcome with a plain request and the fields a form would post.
+pub fn form_response(
+  req: Request(body),
+  fields: List(#(String, String)),
+  action: fn(Request(body), List(#(String, String))) -> FormOutcome,
 ) -> Response(ResponseData) {
-  // The action receives the original request, because reading the body rebinds it to a BitArray body.
-  let original_req = req
-  case req.method {
-    Post ->
-      case mist.read_body(req, 1_000_000) {
-        Error(_) -> string_response(400, "Failed to read request body", [])
-        Ok(req) ->
-          case bit_array.to_string(req.body) {
-            Error(_) ->
-              string_response(400, "Request body is not valid UTF-8", [])
-            Ok(body) -> {
-              let fields = case uri.parse_query(body) {
-                Ok(fields) -> fields
-                Error(_) -> []
-              }
-              case action(original_req, fields) {
-                Page(html) | Fragment(html) ->
-                  string_response(200, html, [
-                    #("Content-Type", "text/html; charset=utf-8"),
-                  ])
-                RedirectTo(location) -> redirect(location)
-                Failure(status, headers, body) -> {
-                  let has_content_type =
-                    list.any(headers, fn(header) {
-                      string.lowercase(header.0) == "content-type"
-                    })
-                  let final_headers = case has_content_type {
-                    True -> headers
-                    False ->
-                      list.append(headers, [
-                        #("Content-Type", "text/html; charset=utf-8"),
-                      ])
-                  }
-                  string_response(status, body, final_headers)
-                }
-              }
-            }
-          }
+  case action(req, fields) {
+    Page(html) | Fragment(html) ->
+      string_response(200, html, [
+        #("Content-Type", "text/html; charset=utf-8"),
+      ])
+    RedirectTo(location) -> redirect(location)
+    Failure(status, headers, body) -> {
+      let has_content_type =
+        list.any(headers, fn(header) {
+          string.lowercase(header.0) == "content-type"
+        })
+      let final_headers = case has_content_type {
+        True -> headers
+        False ->
+          list.append(headers, [#("Content-Type", "text/html; charset=utf-8")])
       }
-    _ -> string_response(405, "Method not allowed", [])
+      string_response(status, body, final_headers)
+    }
   }
 }
 
 // ROUTING ---------------------------------------------------------------------
 
-/// A request handler, called with the path parameters captured by its route pattern, such as `[("id", "42")]`.
-pub type Handler =
-  fn(Request(Connection), List(#(String, String))) -> Response(ResponseData)
+/// A request handler, called with the request and the path parameters that its route pattern captured (such as `[#("id", "42")]`). It gets the body unread, so it can read the raw body itself, as the notes and ticker examples do.
+pub type Handler(body) =
+  fn(Request(body), List(#(String, String))) -> Response(ResponseData)
 
-/// One route: a method, a path pattern with `{name}` segments, and its handler.
-pub opaque type Route {
-  Route(method: String, segments: List(String), handler: Handler)
+/// A form handler, which also gets the fields that its form body carried. The body is read and parsed before it runs, so use it for urlencoded form posts.
+pub type FormHandler(body) =
+  fn(Request(body), List(#(String, String)), List(#(String, String))) ->
+    Response(ResponseData)
+
+/// What a matched route runs: a plain handler, or a form handler that gets the parsed fields.
+pub type Action(body) {
+  Plain(Handler(body))
+  Form(FormHandler(body))
+}
+
+/// One route: a method, a path pattern with `{name}` segments, and what it runs.
+pub opaque type Route(body) {
+  Route(method: String, segments: List(String), action: Action(body))
 }
 
 /// Register `handler` for `method` (such as `"GET"`) at `pattern`, where a `{name}` segment captures 1 path segment as a parameter.
-pub fn route(method: String, pattern: String, handler: Handler) -> Route {
+pub fn route(
+  method: String,
+  pattern: String,
+  handler: Handler(body),
+) -> Route(body) {
   Route(
     method: string.uppercase(method),
     segments: string.split(pattern, "/"),
-    handler:,
+    action: Plain(handler),
+  )
+}
+
+/// Register a form `handler` for `method` at `pattern`. Its fields are read from the body before it runs, so the body is consumed; use it for form posts, not for raw bodies.
+pub fn form_route(
+  method: String,
+  pattern: String,
+  handler: FormHandler(body),
+) -> Route(body) {
+  Route(
+    method: string.uppercase(method),
+    segments: string.split(pattern, "/"),
+    action: Form(handler),
+  )
+}
+
+/// Register `handler` for `pattern` on any method.
+pub fn any_route(pattern: String, handler: Handler(body)) -> Route(body) {
+  Route(
+    method: "*",
+    segments: string.split(pattern, "/"),
+    action: Plain(handler),
   )
 }
 
@@ -274,40 +294,78 @@ pub fn fill_path(pattern: String, params: List(#(String, String))) -> String {
   |> string.join("/")
 }
 
-/// Register `handler` for `pattern` on any method.
-pub fn any_route(pattern: String, handler: Handler) -> Route {
-  Route(method: "*", segments: string.split(pattern, "/"), handler:)
-}
-
-/// Dispatch to the first route whose method and pattern match, or to `fallback` when none does, so RPC dispatch and static serving can run after the app routes.
-pub fn dispatch(
-  routes: List(Route),
-  req: Request(Connection),
-  fallback: fn(Request(Connection)) -> Response(ResponseData),
+/// Answer `req` from the first route whose method and pattern match, or from `fallback` when none does, so RPC dispatch and static serving can run after the app routes. Form fields come from `fields`. This is the HTTP-level core: it reads no socket, so tests can drive the routes, handlers, and form outcomes with `gleam test`.
+pub fn respond(
+  routes: List(Route(body)),
+  req: Request(body),
+  fields: List(#(String, String)),
+  fallback: fn(Request(body)) -> Response(ResponseData),
 ) -> Response(ResponseData) {
   case find_route(routes, req) {
-    Ok(#(handler, params)) -> handler(req, params)
+    Ok(#(Plain(handler), params)) -> handler(req, params)
+    Ok(#(Form(handler), params)) -> handler(req, params, fields)
     Error(_) -> fallback(req)
   }
 }
 
-fn find_route(
-  routes: List(Route),
+/// Serve a request from the socket through the routes. A form route reads its body only once it matches, and a plain route never reads it, so requests the app does not answer keep their body for the fallback, such as an RPC call. A form body that cannot be read is answered with status 400.
+pub fn dispatch(
+  routes: List(Route(Connection)),
   req: Request(Connection),
-) -> Result(#(Handler, List(#(String, String))), Nil) {
+  fallback: fn(Request(Connection)) -> Response(ResponseData),
+) -> Response(ResponseData) {
+  case find_route(routes, req) {
+    Error(_) -> fallback(req)
+    Ok(#(Plain(handler), params)) -> handler(req, params)
+    Ok(#(Form(handler), params)) ->
+      case read_fields(req) {
+        Ok(fields) -> handler(req, params, fields)
+        Error(response) -> response
+      }
+  }
+}
+
+/// The fields of a POST body, read from the socket. Other methods carry none.
+fn read_fields(
+  req: Request(Connection),
+) -> Result(List(#(String, String)), Response(ResponseData)) {
+  case req.method {
+    Post ->
+      case mist.read_body(req, 1_000_000) {
+        Error(_) ->
+          Error(string_response(400, "Failed to read request body", []))
+        Ok(read) ->
+          case bit_array.to_string(read.body) {
+            Error(_) ->
+              Error(string_response(400, "Request body is not valid UTF-8", []))
+            Ok(text) ->
+              case uri.parse_query(text) {
+                Ok(fields) -> Ok(fields)
+                Error(_) -> Ok([])
+              }
+          }
+      }
+    _ -> Ok([])
+  }
+}
+
+fn find_route(
+  routes: List(Route(body)),
+  req: Request(body),
+) -> Result(#(Action(body), List(#(String, String))), Nil) {
   list.find_map(routes, fn(route) {
     case method_matches(route.method, req) {
       False -> Error(Nil)
       True ->
         case match_segments(route.segments, string.split(req.path, "/"), []) {
-          Ok(params) -> Ok(#(route.handler, params))
+          Ok(params) -> Ok(#(route.action, params))
           Error(_) -> Error(Nil)
         }
     }
   })
 }
 
-fn method_matches(pattern_method: String, req: Request(Connection)) -> Bool {
+fn method_matches(pattern_method: String, req: Request(body)) -> Bool {
   pattern_method == "*"
   || pattern_method == string.uppercase(string.inspect(req.method))
 }
@@ -346,7 +404,7 @@ fn match_segments(
 // QUERY AND FIELD HELPERS -----------------------------------------------------
 
 /// The query parameters of a request, or an empty list when they cannot be parsed.
-pub fn query_params(req: Request(Connection)) -> List(#(String, String)) {
+pub fn query_params(req: Request(body)) -> List(#(String, String)) {
   case uri.parse_query(option.unwrap(req.query, "")) {
     Ok(params) -> params
     Error(_) -> []
@@ -428,7 +486,7 @@ pub fn url(path: String, pairs: List(#(String, String))) -> String {
 }
 
 /// Whether this request carries an `HX-Request` header, as sent by the fragment client.
-pub fn wants_fragment(req: Request(Connection)) -> Bool {
+pub fn wants_fragment(req: Request(body)) -> Bool {
   case request.get_header(req, "hx-request") {
     Ok(_) -> True
     Error(_) -> False

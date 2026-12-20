@@ -274,7 +274,7 @@ fn handle_index(connection: Connection) {
   }
 }
 
-fn routes(connection: Connection) -> List(ssr_shell.Route) {
+fn routes(connection: Connection) -> List(ssr_shell.Route(MistConnection)) {
   [
     ssr_shell.route("GET", "/", fn(_, _) { handle_index(connection) }),
     ssr_shell.route("POST", "/tick", fn(_, _) {

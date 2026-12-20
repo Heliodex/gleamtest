@@ -133,7 +133,7 @@ fn handle_post_note(connection: Connection, req: Request(HttpConnection)) {
   }
 }
 
-fn routes(connection: Connection) -> List(ssr_shell.Route) {
+fn routes(connection: Connection) -> List(ssr_shell.Route(HttpConnection)) {
   [
     ssr_shell.route("GET", "/", fn(_, _) {
       text_response(

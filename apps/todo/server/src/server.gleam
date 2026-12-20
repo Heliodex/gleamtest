@@ -45,11 +45,12 @@ fn form_store(
 /// The no-JavaScript path for all forms: parse the posted fields, apply the same shared rules and store operation the RPC callback uses, and re-render the whole page with the resulting board. With JavaScript the submits are intercepted client-side and this handler is never hit. A refused submission is answered with status 422 and the page again, showing the refusal message, so the person sees why nothing changed. A failed store operation is answered with status 500.
 fn handle_todo_form(
   store: Store,
-  req: Request(Connection),
+  req: Request(body),
+  fields: List(#(String, String)),
   today: String,
   action: fn(List(#(String, String))) -> Result(shared.Board, FormFailure),
 ) {
-  ssr_shell.handle_form_outcome_with_request(req, fn(_, fields) {
+  ssr_shell.form_response(req, fields, fn(_, fields) {
     case action(fields) {
       Ok(board) ->
         ssr_shell.Page(page_shell(page.model_with_board(board, today)))
@@ -69,7 +70,7 @@ fn handle_todo_form(
   })
 }
 
-fn app_routes(store: Store, today: String) -> List(ssr_shell.Route) {
+fn app_routes(store: Store, today: String) -> List(ssr_shell.Route(body)) {
   [
     ssr_shell.route("GET", "/", fn(_, _) {
       case todo_store.snapshot(store) {
@@ -87,8 +88,8 @@ fn app_routes(store: Store, today: String) -> List(ssr_shell.Route) {
           )
       }
     }),
-    ssr_shell.route("POST", page.add_todo_path, fn(req, _) {
-      handle_todo_form(store, req, today, fn(fields) {
+    ssr_shell.form_route("POST", page.add_todo_path, fn(req, _, fields) {
+      handle_todo_form(store, req, fields, today, fn(fields) {
         use valid <- result.try(result.map_error(
           shared.validate_add_todo(page.add_todo_request_from_fields(fields)),
           Rejected,
@@ -103,8 +104,8 @@ fn app_routes(store: Store, today: String) -> List(ssr_shell.Route) {
         ))
       })
     }),
-    ssr_shell.route("POST", page.edit_todo_path, fn(req, _) {
-      handle_todo_form(store, req, today, fn(fields) {
+    ssr_shell.form_route("POST", page.edit_todo_path, fn(req, _, fields) {
+      handle_todo_form(store, req, fields, today, fn(fields) {
         use valid <- result.try(result.map_error(
           shared.validate_edit_todo(page.edit_todo_request_from_fields(fields)),
           Rejected,
@@ -119,24 +120,24 @@ fn app_routes(store: Store, today: String) -> List(ssr_shell.Route) {
         ))
       })
     }),
-    ssr_shell.route("POST", page.toggle_todo_path, fn(req, _) {
-      handle_todo_form(store, req, today, fn(fields) {
+    ssr_shell.form_route("POST", page.toggle_todo_path, fn(req, _, fields) {
+      handle_todo_form(store, req, fields, today, fn(fields) {
         form_store(todo_store.toggle_todo(
           store,
           page.field_int(fields, page.id_field, -1),
         ))
       })
     }),
-    ssr_shell.route("POST", page.delete_todo_path, fn(req, _) {
-      handle_todo_form(store, req, today, fn(fields) {
+    ssr_shell.form_route("POST", page.delete_todo_path, fn(req, _, fields) {
+      handle_todo_form(store, req, fields, today, fn(fields) {
         form_store(todo_store.delete_todo(
           store,
           page.field_int(fields, page.id_field, -1),
         ))
       })
     }),
-    ssr_shell.route("POST", page.move_todo_path, fn(req, _) {
-      handle_todo_form(store, req, today, fn(fields) {
+    ssr_shell.form_route("POST", page.move_todo_path, fn(req, _, fields) {
+      handle_todo_form(store, req, fields, today, fn(fields) {
         form_store(todo_store.move_todo(
           store,
           page.field_int(fields, page.id_field, -1),
@@ -144,8 +145,8 @@ fn app_routes(store: Store, today: String) -> List(ssr_shell.Route) {
         ))
       })
     }),
-    ssr_shell.route("POST", page.add_project_path, fn(req, _) {
-      handle_todo_form(store, req, today, fn(fields) {
+    ssr_shell.form_route("POST", page.add_project_path, fn(req, _, fields) {
+      handle_todo_form(store, req, fields, today, fn(fields) {
         use valid <- result.try(result.map_error(
           shared.validate_add_project(page.add_project_request_from_fields(
             fields,
@@ -155,8 +156,8 @@ fn app_routes(store: Store, today: String) -> List(ssr_shell.Route) {
         form_store(todo_store.add_project(store, valid.name))
       })
     }),
-    ssr_shell.route("POST", page.delete_project_path, fn(req, _) {
-      handle_todo_form(store, req, today, fn(fields) {
+    ssr_shell.form_route("POST", page.delete_project_path, fn(req, _, fields) {
+      handle_todo_form(store, req, fields, today, fn(fields) {
         form_store(todo_store.delete_project(
           store,
           page.delete_project_request_from_fields(fields).id,
@@ -183,6 +184,18 @@ fn handle_request(
       Error(Nil) ->
         ssr_shell.serve_module(req, "../client/build/dev/javascript/")
     }
+  })
+}
+
+/// The app's HTTP-level core, which the socket also goes through: the same page, fragment, and form routes, given a request and the fields its form body carried. Tests call this to exercise method and path to response, with no socket or RPC body.
+pub fn respond(
+  store: Store,
+  today: String,
+  req: Request(body),
+  fields: List(#(String, String)),
+) {
+  ssr_shell.respond(app_routes(store, today), req, fields, fn(_) {
+    ssr_shell.string_response(404, "Not found", [])
   })
 }
 
