@@ -5,6 +5,8 @@
 import gleam/erlang/process.{type Subject}
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/otp/static_supervisor as supervisor
+import gleam/otp/supervision
 import gleam/result
 import gleam/string
 import glite.{type Connection, Database, RolledBack}
@@ -16,7 +18,8 @@ import shared.{
 }
 import sqlite_actor
 
-const default_path = "data/todos.db"
+/// The database file that the server uses, relative to the server's working directory (where `dev.sh` runs it from).
+pub const default_path = "data/todos.db"
 
 pub opaque type Store {
   Store(actor: sqlite_actor.Actor(Message))
@@ -56,18 +59,38 @@ type State {
   State(connection: Connection)
 }
 
-/// Start a store on the default database file, `data/todos.db` relative to the server's working directory (where `dev.sh` runs it from).
-pub fn start() -> Store {
-  start_at(default_path)
+/// Allocate a store that is not running yet, so the server can hold its handle before the supervision tree starts it with `child`.
+pub fn new() -> Store {
+  Store(sqlite_actor.new())
 }
 
-/// Start a store on the SQLite file at `path`, creating it (and its parent directory) if needed. `":memory:"` gives a private in-memory database, which is what tests use. The connection is opened and migrated by the caller – so a bad path fails loudly here, at startup – then handed to the store process, which is its only user from then on.
+/// The child specification that runs `store` on the SQLite file at `path` under a supervision tree. The file is opened and migrated each time the store starts, so a crash restarts the store with a fresh connection to the same data. A failure to open fails the tree's start, which keeps a bad path loud at startup.
+pub fn child(
+  store: Store,
+  path: String,
+) -> supervision.ChildSpecification(Nil) {
+  sqlite_actor.supervised(
+    store.actor,
+    fn() { State(open_and_init(path)) },
+    handle_message,
+    fn(state) {
+      let _ = glite.disconnect(state.connection)
+      Nil
+    },
+  )
+}
+
+/// Start a store on the SQLite file at `path`, creating it (and its parent directory) if needed, under a supervisor of its own. `":memory:"` gives a private in-memory database, which is what tests use. Used where the store is not part of a larger tree, such as tests.
 pub fn start_at(path: String) -> Store {
-  let connection = open_and_init(path)
-  Store(sqlite_actor.spawn(State(connection), handle_message))
+  let store = new()
+  let assert Ok(_) =
+    supervisor.new(strategy: supervisor.OneForOne)
+    |> supervisor.add(child(store, path))
+    |> supervisor.start()
+  store
 }
 
-/// Close the connection and stop the store process. Mostly for tests that restart a store on the same file to prove the data survived.
+/// Close the connection and stop the store process for good. Mostly for tests that restart a store on the same file to prove the data survived.
 pub fn stop(store: Store) -> Nil {
   call(store, Shutdown)
 }

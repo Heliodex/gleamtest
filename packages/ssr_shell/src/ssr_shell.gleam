@@ -11,6 +11,8 @@ import gleam/io
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option
+import gleam/otp/static_supervisor
+import gleam/otp/supervision
 import gleam/result
 import gleam/string
 import gleam/time/calendar
@@ -43,22 +45,34 @@ pub fn load_file(filename, headers) {
   }
 }
 
-/// Bind and serve `handler` on localhost at `port`, then sleep forever. The one-line bootstrap every app would otherwise repeat.
+/// The HTTP listener on localhost at `port`, as a child for a supervision tree. Children start in the order they are added, so a listener added last starts after the stores it serves, and stops before them on shutdown. Mist supervises its own listener, so a listener failure is contained within this child.
+pub fn listener(
+  port: Int,
+  handler: fn(Request(Connection)) -> Response(ResponseData),
+) -> supervision.ChildSpecification(static_supervisor.Supervisor) {
+  mist.new(handler)
+  |> mist.bind("localhost")
+  |> mist.with_ipv6
+  |> mist.port(port)
+  |> mist.after_start(fn(bound_port, _scheme, _address) {
+    io.println("Listening on http://localhost:" <> int.to_string(bound_port))
+  })
+  |> mist.supervised
+}
+
+/// Bind and serve `handler` on localhost at `port`, then sleep forever. The one-line bootstrap every app would otherwise repeat, now a supervision tree of just the listener.
 pub fn serve(
   port: Int,
   handler: fn(Request(Connection)) -> Response(ResponseData),
 ) -> Nil {
   let started =
-    mist.new(handler)
-    |> mist.bind("localhost")
-    |> mist.with_ipv6
-    |> mist.port(port)
-    |> mist.start
+    static_supervisor.new(strategy: static_supervisor.OneForOne)
+    |> static_supervisor.add(listener(port, handler))
+    |> static_supervisor.start
   case started {
     Error(_) -> io.println("Failed to start server")
-    Ok(_) -> io.println("Listening on http://localhost:" <> int.to_string(port))
+    Ok(_) -> process.sleep_forever()
   }
-  process.sleep_forever()
 }
 
 /// The page, server-rendered with Lustre: the given view is rendered into `#app` (so the page has content before – or without – any JavaScript) along with the model as JSON for the client to hydrate from, plus the module script that starts it.

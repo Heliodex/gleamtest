@@ -1,5 +1,7 @@
+import gleam/erlang/process
 import gleam/http/request.{type Request}
 import gleam/io
+import gleam/otp/static_supervisor
 import gleam/result
 import mist.{type Connection}
 import page
@@ -153,7 +155,7 @@ fn handle_request(
 pub fn main() {
   io.println("Hello from server!")
 
-  let store = todo_store.start()
+  let store = todo_store.new()
   let today = ssr_shell.today_string()
 
   // One line per endpoint, however many there are: the route list is the whole registry, and dispatch replaces the per-endpoint nested case this used to be.
@@ -198,5 +200,12 @@ pub fn main() {
     }),
   ]
 
-  ssr_shell.serve(4000, fn(req) { handle_request(store, today, routes, req) })
+  // The store and the listener share one supervision tree. The store is added first, so it starts before any request can reach it, and each restarts on its own after a crash: a store restart reopens the database under the same name, so the listener's handler keeps working. A tree that keeps crashing gives up and takes the server down rather than looping.
+  let handler = fn(req) { handle_request(store, today, routes, req) }
+  let assert Ok(_) =
+    static_supervisor.new(strategy: static_supervisor.OneForOne)
+    |> static_supervisor.add(todo_store.child(store, todo_store.default_path))
+    |> static_supervisor.add(ssr_shell.listener(4000, handler))
+    |> static_supervisor.start()
+  process.sleep_forever()
 }

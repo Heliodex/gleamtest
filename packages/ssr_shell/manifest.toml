@@ -31,6 +31,7 @@ packages = [
 gleam_erlang = { version = ">= 1.3.0 and < 2.0.0" }
 gleam_http = { version = ">= 4.3.0 and < 5.0.0" }
 gleam_json = { version = ">= 3.0.0 and < 4.0.0" }
+gleam_otp = { version = ">= 1.0.0 and < 2.0.0" }
 gleam_stdlib = { version = ">= 1.0.3 and < 2.0.0" }
 gleam_time = { version = ">= 1.11.0 and < 1.12.0" }
 lustre = { version = ">= 5.8.0 and < 6.0.0" }

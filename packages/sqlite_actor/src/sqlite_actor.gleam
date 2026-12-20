@@ -1,11 +1,10 @@
-//// A single-owner glite connection behind a supervised actor process, plus the migration runner every store needs. Messages carry their own reply subject, as in the todo store: the handler replies, then returns the next state, or `None` to stop. Stopping normally stays stopped, while a crash (a panic or failed assert inside the handler) restarts the actor with the initial state, so a store recovers with the same connection instead of timing its callers out forever.
+//// A single-owner glite connection behind a supervised actor process, plus the migration runner every store needs. Messages carry their own reply subject, as in the todo store: the handler replies, then returns the next state, or `None` to stop. Stopping normally stays stopped, while a crash (a panic or failed assert inside the handler) restarts the actor and reopens the connection, so a store recovers instead of timing its callers out forever. A supervisor shutdown runs the close function before the process exits, so the connection is never left open.
 
 import gleam/erlang/process.{type Name, type Subject}
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
-import gleam/otp/static_supervisor as supervisor
 import gleam/otp/supervision
 import gleam/result
 import gleam/string
@@ -15,45 +14,68 @@ import glite/decode as row
 import glite/error as glite_error
 import simplifile
 
-/// A supervised actor handling messages of type `msg`, addressed by its registered name so a restarted process is found under the same name.
-pub opaque type Actor(msg) {
-  Actor(name: Name(msg))
+/// What an actor's mailbox carries: a message from a caller, or the exit signal its supervisor sends when the tree shuts down.
+type Envelope(msg) {
+  Message(msg)
+  Stopping
 }
 
-/// Spawn an actor over `initial` state under its own supervisor. The handler runs in the actor process, replies through the subject carried by each message, and returns the next state, or `None` to stop for good. A crash restarts the actor from `initial` (Transient), which is safe here because the state a store holds is its connection, and glite connections may be shared between processes freely.
-pub fn spawn(
-  initial: state,
+/// An actor handling messages of type `msg`, addressed by a registered name so that a restarted process is found under the same name.
+pub opaque type Actor(msg) {
+  Actor(name: Name(Envelope(msg)))
+}
+
+/// Allocate the name of an actor that is not running yet, so handlers can hold it before the supervision tree starts it.
+pub fn new() -> Actor(msg) {
+  Actor(process.new_name("sqlite_actor"))
+}
+
+/// The child specification that runs `target` under a supervision tree. `open` runs in the actor process at every start, so a restart reopens the database instead of reusing the old handle. `handle` replies through the subject carried by each message, then returns the next state, or `None` to stop for good. `close` runs when the supervisor shuts the actor down. A crash restarts the actor (Transient), while a normal stop stays stopped.
+pub fn supervised(
+  target: Actor(msg),
+  open: fn() -> state,
   handle: fn(msg, state) -> Option(state),
-) -> Actor(msg) {
-  let name = process.new_name("sqlite_actor")
-  let child =
-    supervision.worker(fn() {
-      actor.new(initial)
-      |> actor.named(name)
-      |> actor.on_message(fn(state, message) {
-        case handle(message, state) {
-          Some(next) -> actor.continue(next)
-          None -> actor.stop()
-        }
-      })
-      |> actor.start()
+  close: fn(state) -> Nil,
+) -> supervision.ChildSpecification(Nil) {
+  supervision.worker(fn() {
+    actor.new_with_initialiser(5000, fn(subject) {
+      // Trapping exits turns the supervisor's shutdown signal into a message, so the connection is closed rather than abandoned.
+      process.trap_exits(True)
+      let selector =
+        process.new_selector()
+        |> process.select(subject)
+        |> process.select_trapped_exits(fn(_exit) { Stopping })
+      Ok(actor.initialised(open()) |> actor.selecting(selector))
     })
-    |> supervision.restart(supervision.Transient)
-  let assert Ok(_) =
-    supervisor.new(strategy: supervisor.OneForOne)
-    |> supervisor.add(child)
-    |> supervisor.start()
-  Actor(name:)
+    |> actor.named(target.name)
+    |> actor.on_message(fn(state, envelope) {
+      case envelope {
+        Message(message) ->
+          case handle(message, state) {
+            Some(next) -> actor.continue(next)
+            None -> actor.stop()
+          }
+        Stopping -> {
+          close(state)
+          actor.stop()
+        }
+      }
+    })
+    |> actor.start()
+  })
+  |> supervision.restart(supervision.Transient)
 }
 
 /// Send a message that needs no reply.
-pub fn send(actor: Actor(msg), message: msg) -> Nil {
-  process.send(process.named_subject(actor.name), message)
+pub fn send(target: Actor(msg), message: msg) -> Nil {
+  process.send(process.named_subject(target.name), Message(message))
 }
 
 /// Send a message carrying a fresh reply subject and wait for the answer. The wait exceeds the glite 10 second call timeout, so a locked database still answers with its error instead of timing out here.
-pub fn call(actor: Actor(msg), make_message: fn(Subject(a)) -> msg) -> a {
-  process.call(process.named_subject(actor.name), 15_000, make_message)
+pub fn call(target: Actor(msg), make_message: fn(Subject(a)) -> msg) -> a {
+  process.call(process.named_subject(target.name), 15_000, fn(reply_to) {
+    Message(make_message(reply_to))
+  })
 }
 
 fn describe(error: glite_error.Error) -> String {
