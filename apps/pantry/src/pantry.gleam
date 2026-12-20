@@ -23,6 +23,13 @@ const port = 4104
 
 const schema_version = 1
 
+/// Route patterns and paths, shared by the views' form actions and the route table below, so a rename is made once.
+const items_path = "/items"
+
+const adjust_item_pattern = "/items/{id}/adjust"
+
+const delete_item_pattern = "/items/{id}/delete"
+
 const max_quantity = 9999
 
 const max_name_length = 80
@@ -211,7 +218,11 @@ fn item_view(item: Item, search: String, low_only: Bool) -> Element(a) {
     html.form(
       [
         attribute.method("post"),
-        attribute.action("/items/" <> int.to_string(item.id) <> "/adjust"),
+        attribute.action(
+          ssr_shell.fill_path(adjust_item_pattern, [
+            #("id", int.to_string(item.id)),
+          ]),
+        ),
         attribute.data("target", "#pantry"),
       ],
       list.append(
@@ -267,7 +278,11 @@ fn item_view(item: Item, search: String, low_only: Bool) -> Element(a) {
         html.form(
           [
             attribute.method("post"),
-            attribute.action("/items/" <> int.to_string(item.id) <> "/delete"),
+            attribute.action(
+              ssr_shell.fill_path(delete_item_pattern, [
+                #("id", int.to_string(item.id)),
+              ]),
+            ),
             attribute.data("target", "#pantry"),
             attribute.data(
               "confirm",
@@ -411,7 +426,7 @@ fn page_view(
           [
             attribute.class("filters"),
             attribute.method("get"),
-            attribute.action("/items"),
+            attribute.action(items_path),
             attribute.data("fragment-search", "true"),
             attribute.data("target", "#pantry"),
           ],
@@ -455,7 +470,7 @@ fn page_view(
           [
             attribute.class("add-form"),
             attribute.method("post"),
-            attribute.action("/items"),
+            attribute.action(items_path),
             attribute.data("target", "#pantry"),
           ],
           [
@@ -768,7 +783,7 @@ fn render_html_for_form(
 fn routes(connection: Connection) -> List(ssr_shell.Route) {
   [
     ssr_shell.route("GET", "/", fn(req, _) { handle_get_page(connection, req) }),
-    ssr_shell.route("GET", "/items", fn(req, _) {
+    ssr_shell.route("GET", items_path, fn(req, _) {
       handle_get_page(connection, req)
     }),
     ssr_shell.route("GET", "/styles.css", fn(_, _) {
@@ -779,14 +794,16 @@ fn routes(connection: Connection) -> List(ssr_shell.Route) {
     ssr_shell.route("GET", "/static/fragment-swap.js", fn(req, _) {
       ssr_shell.serve_fragment_js(req)
     }),
-    ssr_shell.route("POST", "/items", fn(req, _) { handle_add(connection, req) }),
-    ssr_shell.route("POST", "/items/{id}/adjust", fn(req, params) {
+    ssr_shell.route("POST", items_path, fn(req, _) {
+      handle_add(connection, req)
+    }),
+    ssr_shell.route("POST", adjust_item_pattern, fn(req, params) {
       case ssr_shell.int_param(params, "id") {
         Ok(id) -> handle_adjust(connection, req, id)
         Error(_) -> ssr_shell.string_response(404, "Not found", [])
       }
     }),
-    ssr_shell.route("POST", "/items/{id}/delete", fn(req, params) {
+    ssr_shell.route("POST", delete_item_pattern, fn(req, params) {
       case ssr_shell.int_param(params, "id") {
         Ok(id) -> handle_delete(connection, req, id)
         Error(_) -> ssr_shell.string_response(404, "Not found", [])

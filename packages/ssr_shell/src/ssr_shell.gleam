@@ -244,6 +244,22 @@ pub fn route(method: String, pattern: String, handler: Handler) -> Route {
   )
 }
 
+/// Build a concrete path from a route pattern such as `"/items/{id}/adjust"` by substituting each `"{name}"` segment from `params`, so views and the route table share 1 spelling of every path. A segment with no matching param is left as written, and param values are inserted verbatim, so they must be single path segments.
+pub fn fill_path(pattern: String, params: List(#(String, String))) -> String {
+  pattern
+  |> string.split("/")
+  |> list.map(fn(segment) {
+    case string.starts_with(segment, "{"), string.ends_with(segment, "}") {
+      True, True -> {
+        let name = string.slice(segment, 1, string.length(segment) - 2)
+        field_value(params, name, segment)
+      }
+      _, _ -> segment
+    }
+  })
+  |> string.join("/")
+}
+
 /// Register `handler` for `pattern` on any method.
 pub fn any_route(pattern: String, handler: Handler) -> Route {
   Route(method: "*", segments: string.split(pattern, "/"), handler:)
