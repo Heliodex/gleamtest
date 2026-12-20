@@ -2,6 +2,7 @@
 ////
 //// JavaScript-only, so it lives in this package rather than in `remote`: `remote` must also compile to Erlang for the server.
 
+import gleam/dynamic/decode
 import gleam/fetch
 import gleam/http
 import gleam/http/request
@@ -12,7 +13,7 @@ import gleam/uri
 import plinth/browser/location
 import plinth/browser/window
 import remote.{
-  type RemoteFunc, type RpcError, BadStatus, DecodeError, NetworkError,
+  type RemoteFunc, type RpcError, BadStatus, DecodeError, NetworkError, Refused,
 }
 
 /// Call a remote function on the server, exactly as `Invoke` does in `goweb`. The compiler guarantees `arg` is the `RemoteFunc`'s request type and the result its response type, because both come from the same `RemoteFunc(req, res)` value.
@@ -47,6 +48,11 @@ pub fn invoke(
                 Ok(res) -> promise.resolve(Ok(res))
                 Error(error) ->
                   promise.resolve(Error(DecodeError(string.inspect(error))))
+              }
+            422 ->
+              case json.parse(body.body, decode.string) {
+                Ok(message) -> promise.resolve(Error(Refused(message)))
+                Error(_) -> promise.resolve(Error(BadStatus(422, body.body)))
               }
             status -> promise.resolve(Error(BadStatus(status, body.body)))
           }

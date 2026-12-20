@@ -22,6 +22,7 @@ fn json_response(status: Int, body: String) -> Response(ResponseData) {
 fn handle(
   req: Request(Connection),
   func: RemoteFunc(req, res),
+  check: fn(req) -> Result(req, String),
   callback: fn(req) -> Result(res, String),
 ) -> Response(ResponseData) {
   case mist.read_body(req, 1_000_000) {
@@ -34,11 +35,20 @@ fn handle(
             // Validation happens here: a malformed payload never reaches the callback.
             Error(_) -> json_response(400, "\"Failed to decode request\"")
             Ok(in) ->
-              case callback(in) {
-                Ok(out) ->
-                  json_response(200, json.to_string(func.response.to_json(out)))
+              // A refused request is the client's fault, so it gets 422 with the message. A callback that fails is the server's, so it gets 500.
+              case check(in) {
                 Error(message) ->
-                  json_response(500, json.to_string(json.string(message)))
+                  json_response(422, json.to_string(json.string(message)))
+                Ok(valid) ->
+                  case callback(valid) {
+                    Ok(out) ->
+                      json_response(
+                        200,
+                        json.to_string(func.response.to_json(out)),
+                      )
+                    Error(message) ->
+                      json_response(500, json.to_string(json.string(message)))
+                  }
               }
           }
       }
@@ -51,7 +61,7 @@ pub fn handle_remote_func(
   func: RemoteFunc(req, res),
   callback: fn(req) -> res,
 ) -> Response(ResponseData) {
-  handle(req, func, fn(in) { Ok(callback(in)) })
+  handle(req, func, Ok, fn(in) { Ok(callback(in)) })
 }
 
 /// Serve one `RemoteFunc` whose callback can fail with a message, answered with status 500 and the message as a JSON string.
@@ -60,7 +70,7 @@ pub fn handle_remote_func_result(
   func: RemoteFunc(req, res),
   callback: fn(req) -> Result(res, String),
 ) -> Response(ResponseData) {
-  handle(req, func, callback)
+  handle(req, func, Ok, callback)
 }
 
 /// One registered endpoint: its path plus a handler with the request/response types already erased into a closure. This is what lets endpoints with different `RemoteFunc` type parameters sit in a single list.
@@ -85,6 +95,17 @@ pub fn route_result(
 ) -> Route {
   Route(path: "/api/" <> func.name, handler: fn(req) {
     handle_remote_func_result(req, func, callback)
+  })
+}
+
+/// Register an endpoint whose request is checked before the callback runs. A request that `check` refuses is answered with status 422 and its message, which the client reports as a refusal. A callback that fails is still answered with status 500.
+pub fn route_checked(
+  func: RemoteFunc(req, res),
+  check: fn(req) -> Result(req, String),
+  callback: fn(req) -> Result(res, String),
+) -> Route {
+  Route(path: "/api/" <> func.name, handler: fn(req) {
+    handle(req, func, check, callback)
   })
 }
 

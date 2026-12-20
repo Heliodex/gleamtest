@@ -22,6 +22,7 @@ import page.{
 }
 import plinth/browser/document
 import plinth/browser/element
+import remote
 import rpc_client
 import shared.{
   type AddProjectRequest, type AddTodoRequest, type DeleteProjectRequest,
@@ -303,6 +304,12 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
           #(model, effect.batch([effects, listkit_client.refocus_handle(id)]))
         }
       }
+
+    // A refusal carries the shared message, so it reads the same as the client-side check that would have caught it.
+    BoardReturned(Error(remote.Refused(message))) -> #(
+      Model(..model, busy: False, error: Some(message)),
+      effect.none(),
+    )
 
     BoardReturned(Error(error)) -> #(
       Model(

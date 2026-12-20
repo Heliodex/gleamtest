@@ -39,6 +39,7 @@ listkit = { path = "../../../packages/listkit" }
 listkit_client = { path = "../../../packages/listkit_client" }
 lustre = { version = ">= 5.8.0 and < 6.0.0" }
 plinth = { version = ">= 0.11.0 and < 1.0.0" }
+remote = { path = "../../../packages/remote" }
 remote_client = { path = "../../../packages/remote_client" }
 shared = { path = "../shared" }
 springs = { path = "../../../packages/springs" }

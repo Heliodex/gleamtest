@@ -4,6 +4,7 @@ target = "javascript"
 
 [dependencies]
 shared = { path = "../shared" }
+remote = { path = "../../../packages/remote" }
 remote_client = { path = "../../../packages/remote_client" }
 timers = { path = "../../../packages/timers" }
 listkit = { path = "../../../packages/listkit" }

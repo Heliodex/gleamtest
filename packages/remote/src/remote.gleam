@@ -15,6 +15,8 @@ pub type RemoteFunc(req, res) {
 /// Errors from a remote call, shared so result messages carrying them can be defined alongside the universal view (see the `page` module).
 pub type RpcError {
   NetworkError(String)
+  /// The server refused the request as invalid, with its message. Answered with status 422.
+  Refused(String)
   BadStatus(Int, String)
   DecodeError(String)
 }

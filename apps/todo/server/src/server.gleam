@@ -209,28 +209,34 @@ pub fn main() {
     rpc_server.route_result(shared.list_todos_func(), fn(_req) {
       to_result_message(todo_store.snapshot(store))
     }),
-    rpc_server.route_result(shared.add_todo_func(), fn(req) {
-      use valid <- result.try(shared.validate_add_todo(req))
-      to_result_message(todo_store.add_todo(
-        store,
-        valid.title,
-        valid.project_id,
-        valid.priority,
-        valid.due,
-        valid.notes,
-      ))
-    }),
-    rpc_server.route_result(shared.edit_todo_func(), fn(req) {
-      use valid <- result.try(shared.validate_edit_todo(req))
-      to_result_message(todo_store.edit_todo(
-        store,
-        valid.id,
-        valid.title,
-        valid.notes,
-        valid.priority,
-        valid.due,
-      ))
-    }),
+    rpc_server.route_checked(
+      shared.add_todo_func(),
+      shared.validate_add_todo,
+      fn(valid) {
+        to_result_message(todo_store.add_todo(
+          store,
+          valid.title,
+          valid.project_id,
+          valid.priority,
+          valid.due,
+          valid.notes,
+        ))
+      },
+    ),
+    rpc_server.route_checked(
+      shared.edit_todo_func(),
+      shared.validate_edit_todo,
+      fn(valid) {
+        to_result_message(todo_store.edit_todo(
+          store,
+          valid.id,
+          valid.title,
+          valid.notes,
+          valid.priority,
+          valid.due,
+        ))
+      },
+    ),
     rpc_server.route_result(shared.toggle_todo_func(), fn(req) {
       to_result_message(todo_store.toggle_todo(store, req.id))
     }),
@@ -240,10 +246,11 @@ pub fn main() {
     rpc_server.route_result(shared.delete_todo_func(), fn(req) {
       to_result_message(todo_store.delete_todo(store, req.id))
     }),
-    rpc_server.route_result(shared.add_project_func(), fn(req) {
-      use valid <- result.try(shared.validate_add_project(req))
-      to_result_message(todo_store.add_project(store, valid.name))
-    }),
+    rpc_server.route_checked(
+      shared.add_project_func(),
+      shared.validate_add_project,
+      fn(valid) { to_result_message(todo_store.add_project(store, valid.name)) },
+    ),
     rpc_server.route_result(shared.delete_project_func(), fn(req) {
       to_result_message(todo_store.delete_project(store, req.id))
     }),
