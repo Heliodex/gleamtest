@@ -1,9 +1,12 @@
-//// A single-owner glite connection behind an actor process, plus the migration runner every store needs. Messages carry their own reply subject, as in the todo store: the handler replies, then returns the next state, or `None` to stop.
+//// A single-owner glite connection behind a supervised actor process, plus the migration runner every store needs. Messages carry their own reply subject, as in the todo store: the handler replies, then returns the next state, or `None` to stop. Stopping normally stays stopped, while a crash (a panic or failed assert inside the handler) restarts the actor with the initial state, so a store recovers with the same connection instead of timing its callers out forever.
 
-import gleam/erlang/process.{type Subject}
+import gleam/erlang/process.{type Name, type Subject}
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/otp/actor
+import gleam/otp/static_supervisor as supervisor
+import gleam/otp/supervision
 import gleam/result
 import gleam/string
 import glite.{type Connection}
@@ -12,50 +15,45 @@ import glite/decode as row
 import glite/error as glite_error
 import simplifile
 
-/// A spawned actor handling messages of type `msg`.
+/// A supervised actor handling messages of type `msg`, addressed by its registered name so a restarted process is found under the same name.
 pub opaque type Actor(msg) {
-  Actor(subject: Subject(msg))
+  Actor(name: Name(msg))
 }
 
-/// Spawn an actor over `initial` state. The handler runs in the actor process, replies through the subject carried by each message, and returns the next state, or `None` to stop.
+/// Spawn an actor over `initial` state under its own supervisor. The handler runs in the actor process, replies through the subject carried by each message, and returns the next state, or `None` to stop for good. A crash restarts the actor from `initial` (Transient), which is safe here because the state a store holds is its connection, and glite connections may be shared between processes freely.
 pub fn spawn(
   initial: state,
   handle: fn(msg, state) -> Option(state),
 ) -> Actor(msg) {
-  // The actor's subject must be created by the actor process itself (only the owner may receive on it), so it bootstraps itself out over a temporary subject we own.
-  let bootstrap = process.new_subject()
-  let _pid =
-    process.spawn(fn() {
-      let subject = process.new_subject()
-      process.send(bootstrap, subject)
-      loop(subject, initial, handle)
+  let name = process.new_name("sqlite_actor")
+  let child =
+    supervision.worker(fn() {
+      actor.new(initial)
+      |> actor.named(name)
+      |> actor.on_message(fn(state, message) {
+        case handle(message, state) {
+          Some(next) -> actor.continue(next)
+          None -> actor.stop()
+        }
+      })
+      |> actor.start()
     })
-  let assert Ok(subject) = process.receive(bootstrap, 5000)
-  Actor(subject)
-}
-
-fn loop(
-  subject: Subject(msg),
-  state: state,
-  handle: fn(msg, state) -> Option(state),
-) -> Nil {
-  case handle(process.receive_forever(subject), state) {
-    Some(next_state) -> loop(subject, next_state, handle)
-    None -> Nil
-  }
+    |> supervision.restart(supervision.Transient)
+  let assert Ok(_) =
+    supervisor.new(strategy: supervisor.OneForOne)
+    |> supervisor.add(child)
+    |> supervisor.start()
+  Actor(name:)
 }
 
 /// Send a message that needs no reply.
 pub fn send(actor: Actor(msg), message: msg) -> Nil {
-  process.send(actor.subject, message)
+  process.send(process.named_subject(actor.name), message)
 }
 
 /// Send a message carrying a fresh reply subject and wait for the answer. The wait exceeds the glite 10 second call timeout, so a locked database still answers with its error instead of timing out here.
 pub fn call(actor: Actor(msg), make_message: fn(Subject(a)) -> msg) -> a {
-  let reply_to = process.new_subject()
-  process.send(actor.subject, make_message(reply_to))
-  let assert Ok(value) = process.receive(reply_to, 15_000)
-  value
+  process.call(process.named_subject(actor.name), 15_000, make_message)
 }
 
 fn describe(error: glite_error.Error) -> String {
