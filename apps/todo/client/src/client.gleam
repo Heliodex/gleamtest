@@ -25,8 +25,8 @@ import plinth/browser/element
 import rpc_client
 import shared.{
   type AddProjectRequest, type AddTodoRequest, type DeleteProjectRequest,
-  type EditTodoRequest, type Todo, AddProjectRequest, DeleteTodoRequest,
-  MoveTodoRequest, ToggleTodoRequest,
+  type EditTodoRequest, type Todo, DeleteTodoRequest, MoveTodoRequest,
+  ToggleTodoRequest,
 }
 import spring
 import timers
@@ -80,24 +80,21 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
       case model.busy {
         True -> #(model, effect.none())
         False -> {
-          let request = page.add_todo_request_from_fields(fields)
-          let title = case string.trim(request.title) {
-            "" -> string.trim(model.draft)
-            trimmed -> trimmed
+          let submitted = page.add_todo_request_from_fields(fields)
+          // A blank title field falls back to the draft typed into the page's title input, so the shared rule sees the title that would be saved.
+          let request = case string.trim(submitted.title) {
+            "" -> shared.AddTodoRequest(..submitted, title: model.draft)
+            _ -> submitted
           }
-          case title {
-            "" -> #(
-              Model(..model, error: Some("Title cannot be empty.")),
+          case shared.validate_add_todo(request) {
+            Error(message) -> #(
+              Model(..model, error: Some(message)),
               effect.none(),
             )
-            _ -> #(
+            Ok(valid) -> #(
               Model(..model, busy: True, error: None),
               call_add(
-                shared.AddTodoRequest(
-                  ..request,
-                  title:,
-                  notes: string.trim(request.notes),
-                ),
+                shared.AddTodoRequest(..valid, notes: string.trim(valid.notes)),
               ),
             )
           }
@@ -108,20 +105,17 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
       case model.busy {
         True -> #(model, effect.none())
         False -> {
-          let request = page.edit_todo_request_from_fields(fields)
-          case string.trim(request.title) {
-            "" -> #(
-              Model(..model, error: Some("Title cannot be empty.")),
+          case
+            shared.validate_edit_todo(page.edit_todo_request_from_fields(fields))
+          {
+            Error(message) -> #(
+              Model(..model, error: Some(message)),
               effect.none(),
             )
-            title -> #(
+            Ok(valid) -> #(
               Model(..model, busy: True, error: None),
               call_edit(
-                shared.EditTodoRequest(
-                  ..request,
-                  title:,
-                  notes: string.trim(request.notes),
-                ),
+                shared.EditTodoRequest(..valid, notes: string.trim(valid.notes)),
               ),
             )
           }
@@ -132,14 +126,18 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
       case model.busy {
         True -> #(model, effect.none())
         False ->
-          case string.trim(page.add_project_request_from_fields(fields).name) {
-            "" -> #(
-              Model(..model, error: Some("Project name cannot be empty.")),
+          case
+            shared.validate_add_project(page.add_project_request_from_fields(
+              fields,
+            ))
+          {
+            Error(message) -> #(
+              Model(..model, error: Some(message)),
               effect.none(),
             )
-            name -> #(
+            Ok(valid) -> #(
               Model(..model, busy: True, error: None),
-              call_add_project(AddProjectRequest(name:)),
+              call_add_project(valid),
             )
           }
       }

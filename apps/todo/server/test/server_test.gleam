@@ -71,9 +71,11 @@ pub fn todo_store_crud_test() {
     board_with([seed_one(), seed_two(), task(3, "Buy milk", False)]),
   )
 
-  // Blank titles are ignored, not stored.
+  // Blank titles are refused with the shared message, and nothing is stored.
+  let before = todo_store.snapshot(store)
   todo_store.add_todo(store, "   ", 1, Medium, None, "")
-  |> should.equal(todo_store.snapshot(store))
+  |> should.equal(Error(shared.empty_title_message))
+  todo_store.snapshot(store) |> should.equal(before)
 
   todo_store.toggle_todo(store, 2)
   |> unwrap_board
@@ -237,9 +239,11 @@ pub fn todo_store_projects_and_edit_test() {
     ]),
   )
 
-  // Blank project names are ignored.
+  // Blank project names are refused with the shared message, and nothing is stored.
+  let before_projects = todo_store.snapshot(store)
   todo_store.add_project(store, "   ")
-  |> should.equal(todo_store.snapshot(store))
+  |> should.equal(Error(shared.empty_project_name_message))
+  todo_store.snapshot(store) |> should.equal(before_projects)
 
   let work_report =
     Todo(

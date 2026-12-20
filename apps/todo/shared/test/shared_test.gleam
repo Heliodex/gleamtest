@@ -338,3 +338,68 @@ pub fn field_helpers_test() {
     due: None,
   ))
 }
+
+// The shared rules refuse a blank title or name, and hand back the trimmed value otherwise, so the client, RPC handler, and form path all agree.
+pub fn validate_add_todo_test() {
+  shared.validate_add_todo(shared.AddTodoRequest(
+    title: "   ",
+    project_id: 1,
+    priority: Medium,
+    due: None,
+    notes: "",
+  ))
+  |> should.equal(Error(shared.empty_title_message))
+
+  shared.validate_add_todo(shared.AddTodoRequest(
+    title: "  Buy milk  ",
+    project_id: 1,
+    priority: Medium,
+    due: None,
+    notes: "",
+  ))
+  |> should.equal(
+    Ok(shared.AddTodoRequest(
+      title: "Buy milk",
+      project_id: 1,
+      priority: Medium,
+      due: None,
+      notes: "",
+    )),
+  )
+}
+
+pub fn validate_edit_todo_test() {
+  shared.validate_edit_todo(shared.EditTodoRequest(
+    id: 1,
+    title: "",
+    notes: "",
+    priority: Low,
+    due: None,
+  ))
+  |> should.equal(Error(shared.empty_title_message))
+
+  shared.validate_edit_todo(shared.EditTodoRequest(
+    id: 1,
+    title: " Renamed ",
+    notes: "",
+    priority: Low,
+    due: None,
+  ))
+  |> should.equal(
+    Ok(shared.EditTodoRequest(
+      id: 1,
+      title: "Renamed",
+      notes: "",
+      priority: Low,
+      due: None,
+    )),
+  )
+}
+
+pub fn validate_add_project_test() {
+  shared.validate_add_project(shared.AddProjectRequest(name: " \t "))
+  |> should.equal(Error(shared.empty_project_name_message))
+
+  shared.validate_add_project(shared.AddProjectRequest(name: " Work "))
+  |> should.equal(Ok(shared.AddProjectRequest(name: "Work")))
+}

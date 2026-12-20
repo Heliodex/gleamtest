@@ -1,6 +1,7 @@
 import gleam/erlang/process
 import gleam/http/request.{type Request}
 import gleam/io
+import gleam/option
 import gleam/otp/static_supervisor
 import gleam/result
 import mist.{type Connection}
@@ -28,17 +29,41 @@ fn to_result_message(
   result.map_error(outcome, fn(message) { "database error: " <> message })
 }
 
-/// The no-JavaScript path for all forms: parse the posted fields, apply the matching store operation (the same one the RPC callback would), and re-render the whole page with the resulting board. With JavaScript the submits are intercepted client-side and this handler is never hit. A failed operation is answered with status 500.
+/// Why a form submission was not saved: the shared rules refused its fields, or the store failed.
+type FormFailure {
+  Rejected(String)
+  StoreFailed(String)
+}
+
+/// Convert a store result to a form result, so a database failure is reported as a `StoreFailed`.
+fn form_store(
+  outcome: todo_store.BoardResult,
+) -> Result(shared.Board, FormFailure) {
+  result.map_error(to_result_message(outcome), StoreFailed)
+}
+
+/// The no-JavaScript path for all forms: parse the posted fields, apply the same shared rules and store operation the RPC callback uses, and re-render the whole page with the resulting board. With JavaScript the submits are intercepted client-side and this handler is never hit. A refused submission is answered with status 422 and the page again, showing the refusal message, so the person sees why nothing changed. A failed store operation is answered with status 500.
 fn handle_todo_form(
+  store: Store,
   req: Request(Connection),
   today: String,
-  action: fn(List(#(String, String))) -> Result(shared.Board, String),
+  action: fn(List(#(String, String))) -> Result(shared.Board, FormFailure),
 ) {
   ssr_shell.handle_form_outcome_with_request(req, fn(_, fields) {
     case action(fields) {
       Ok(board) ->
         ssr_shell.Page(page_shell(page.model_with_board(board, today)))
-      Error(message) ->
+      Error(Rejected(message)) ->
+        case todo_store.snapshot(store) {
+          Ok(board) ->
+            ssr_shell.Failure(422, [#("Content-Type", "text/html")], {
+              let model = page.model_with_board(board, today)
+              page_shell(page.Model(..model, error: option.Some(message)))
+            })
+          Error(snapshot_error) ->
+            ssr_shell.Failure(500, [], "Failed to save: " <> snapshot_error)
+        }
+      Error(StoreFailed(message)) ->
         ssr_shell.Failure(500, [], "Failed to save: " <> message)
     }
   })
@@ -63,50 +88,56 @@ fn app_routes(store: Store, today: String) -> List(ssr_shell.Route) {
       }
     }),
     ssr_shell.route("POST", page.add_todo_path, fn(req, _) {
-      handle_todo_form(req, today, fn(fields) {
-        let request = page.add_todo_request_from_fields(fields)
-        to_result_message(todo_store.add_todo(
+      handle_todo_form(store, req, today, fn(fields) {
+        use valid <- result.try(result.map_error(
+          shared.validate_add_todo(page.add_todo_request_from_fields(fields)),
+          Rejected,
+        ))
+        form_store(todo_store.add_todo(
           store,
-          request.title,
-          request.project_id,
-          request.priority,
-          request.due,
-          request.notes,
+          valid.title,
+          valid.project_id,
+          valid.priority,
+          valid.due,
+          valid.notes,
         ))
       })
     }),
     ssr_shell.route("POST", page.edit_todo_path, fn(req, _) {
-      handle_todo_form(req, today, fn(fields) {
-        let request = page.edit_todo_request_from_fields(fields)
-        to_result_message(todo_store.edit_todo(
+      handle_todo_form(store, req, today, fn(fields) {
+        use valid <- result.try(result.map_error(
+          shared.validate_edit_todo(page.edit_todo_request_from_fields(fields)),
+          Rejected,
+        ))
+        form_store(todo_store.edit_todo(
           store,
-          request.id,
-          request.title,
-          request.notes,
-          request.priority,
-          request.due,
+          valid.id,
+          valid.title,
+          valid.notes,
+          valid.priority,
+          valid.due,
         ))
       })
     }),
     ssr_shell.route("POST", page.toggle_todo_path, fn(req, _) {
-      handle_todo_form(req, today, fn(fields) {
-        to_result_message(todo_store.toggle_todo(
+      handle_todo_form(store, req, today, fn(fields) {
+        form_store(todo_store.toggle_todo(
           store,
           page.field_int(fields, page.id_field, -1),
         ))
       })
     }),
     ssr_shell.route("POST", page.delete_todo_path, fn(req, _) {
-      handle_todo_form(req, today, fn(fields) {
-        to_result_message(todo_store.delete_todo(
+      handle_todo_form(store, req, today, fn(fields) {
+        form_store(todo_store.delete_todo(
           store,
           page.field_int(fields, page.id_field, -1),
         ))
       })
     }),
     ssr_shell.route("POST", page.move_todo_path, fn(req, _) {
-      handle_todo_form(req, today, fn(fields) {
-        to_result_message(todo_store.move_todo(
+      handle_todo_form(store, req, today, fn(fields) {
+        form_store(todo_store.move_todo(
           store,
           page.field_int(fields, page.id_field, -1),
           page.field_int(fields, page.index_field, 0),
@@ -114,16 +145,19 @@ fn app_routes(store: Store, today: String) -> List(ssr_shell.Route) {
       })
     }),
     ssr_shell.route("POST", page.add_project_path, fn(req, _) {
-      handle_todo_form(req, today, fn(fields) {
-        to_result_message(todo_store.add_project(
-          store,
-          page.add_project_request_from_fields(fields).name,
+      handle_todo_form(store, req, today, fn(fields) {
+        use valid <- result.try(result.map_error(
+          shared.validate_add_project(page.add_project_request_from_fields(
+            fields,
+          )),
+          Rejected,
         ))
+        form_store(todo_store.add_project(store, valid.name))
       })
     }),
     ssr_shell.route("POST", page.delete_project_path, fn(req, _) {
-      handle_todo_form(req, today, fn(fields) {
-        to_result_message(todo_store.delete_project(
+      handle_todo_form(store, req, today, fn(fields) {
+        form_store(todo_store.delete_project(
           store,
           page.delete_project_request_from_fields(fields).id,
         ))
@@ -164,23 +198,25 @@ pub fn main() {
       to_result_message(todo_store.snapshot(store))
     }),
     rpc_server.route_result(shared.add_todo_func(), fn(req) {
+      use valid <- result.try(shared.validate_add_todo(req))
       to_result_message(todo_store.add_todo(
         store,
-        req.title,
-        req.project_id,
-        req.priority,
-        req.due,
-        req.notes,
+        valid.title,
+        valid.project_id,
+        valid.priority,
+        valid.due,
+        valid.notes,
       ))
     }),
     rpc_server.route_result(shared.edit_todo_func(), fn(req) {
+      use valid <- result.try(shared.validate_edit_todo(req))
       to_result_message(todo_store.edit_todo(
         store,
-        req.id,
-        req.title,
-        req.notes,
-        req.priority,
-        req.due,
+        valid.id,
+        valid.title,
+        valid.notes,
+        valid.priority,
+        valid.due,
       ))
     }),
     rpc_server.route_result(shared.toggle_todo_func(), fn(req) {
@@ -193,7 +229,8 @@ pub fn main() {
       to_result_message(todo_store.delete_todo(store, req.id))
     }),
     rpc_server.route_result(shared.add_project_func(), fn(req) {
-      to_result_message(todo_store.add_project(store, req.name))
+      use valid <- result.try(shared.validate_add_project(req))
+      to_result_message(todo_store.add_project(store, valid.name))
     }),
     rpc_server.route_result(shared.delete_project_func(), fn(req) {
       to_result_message(todo_store.delete_project(store, req.id))

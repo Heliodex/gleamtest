@@ -330,7 +330,7 @@ fn handle_message(message: Message, state: State) -> Option(State) {
     AddProject(name, reply_to) ->
       case string.trim(name) {
         "" -> {
-          process.send(reply_to, board(connection))
+          process.send(reply_to, Error(shared.empty_project_name_message))
           Some(state)
         }
         trimmed -> {
@@ -368,7 +368,7 @@ fn handle_message(message: Message, state: State) -> Option(State) {
     AddTodo(title, project_id, priority, due, notes, reply_to) ->
       case string.trim(title) {
         "" -> {
-          process.send(reply_to, board(connection))
+          process.send(reply_to, Error(shared.empty_title_message))
           Some(state)
         }
         trimmed -> {
@@ -399,30 +399,28 @@ fn handle_message(message: Message, state: State) -> Option(State) {
       }
 
     EditTodo(id, title, notes, priority, due, reply_to) -> {
-      let result = {
-        use all <- result.try(list_all(connection))
-        case list.find(all, fn(task) { task.id == id }) {
-          Error(_) -> board(connection)
-          Ok(task) -> {
-            let effective_title = case string.trim(title) {
-              "" -> task.title
-              trimmed -> trimmed
-            }
-            result.try(
-              try_run(
-                connection,
-                "UPDATE todos SET title = ?, notes = ?, priority = ?, due = ?
-                 WHERE id = ?",
-                [
-                  glite.text(effective_title),
-                  glite.text(string.trim(notes)),
-                  glite.int(shared.priority_to_int(priority)),
-                  glite.nullable(shared.valid_due(due), glite.text),
-                  glite.int(id),
-                ],
-              ),
-              fn(_) { board(connection) },
-            )
+      let result = case string.trim(title) {
+        "" -> Error(shared.empty_title_message)
+        trimmed -> {
+          use all <- result.try(list_all(connection))
+          case list.find(all, fn(task) { task.id == id }) {
+            Error(_) -> board(connection)
+            Ok(_) ->
+              result.try(
+                try_run(
+                  connection,
+                  "UPDATE todos SET title = ?, notes = ?, priority = ?, due = ?
+                   WHERE id = ?",
+                  [
+                    glite.text(trimmed),
+                    glite.text(string.trim(notes)),
+                    glite.int(shared.priority_to_int(priority)),
+                    glite.nullable(shared.valid_due(due), glite.text),
+                    glite.int(id),
+                  ],
+                ),
+                fn(_) { board(connection) },
+              )
           }
         }
       }

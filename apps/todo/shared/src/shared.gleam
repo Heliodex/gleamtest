@@ -114,6 +114,42 @@ pub fn valid_due(due: Option(String)) -> Option(String) {
   }
 }
 
+/// The message for a todo whose title is blank once trimmed. The client, the RPC handler, the store, and the no-JavaScript form all use it, so every path refuses the same input in the same words.
+pub const empty_title_message = "Title cannot be empty."
+
+/// The message for a project whose name is blank once trimmed, shared the same way as `empty_title_message`.
+pub const empty_project_name_message = "Project name cannot be empty."
+
+/// Check an add-task request, returning it with its title trimmed, or the message for a blank title. Every path that saves a new todo runs this first.
+pub fn validate_add_todo(
+  request: AddTodoRequest,
+) -> Result(AddTodoRequest, String) {
+  case string.trim(request.title) {
+    "" -> Error(empty_title_message)
+    title -> Ok(AddTodoRequest(..request, title:))
+  }
+}
+
+/// Check an edit-task request, returning it with its title trimmed, or the message for a blank title. An edit cannot clear a title, so a blank one is refused rather than keeping the old title silently.
+pub fn validate_edit_todo(
+  request: EditTodoRequest,
+) -> Result(EditTodoRequest, String) {
+  case string.trim(request.title) {
+    "" -> Error(empty_title_message)
+    title -> Ok(EditTodoRequest(..request, title:))
+  }
+}
+
+/// Check an add-project request, returning it with its name trimmed, or the message for a blank name.
+pub fn validate_add_project(
+  request: AddProjectRequest,
+) -> Result(AddProjectRequest, String) {
+  case string.trim(request.name) {
+    "" -> Error(empty_project_name_message)
+    name -> Ok(AddProjectRequest(name:))
+  }
+}
+
 /// A named collection of tasks. Deleting a project deletes its tasks.
 pub type Project {
   Project(id: Int, name: String)
