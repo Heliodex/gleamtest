@@ -23,9 +23,9 @@
 - Prefer `for (const x of y) ...` over `y.forEach(x => ...)`
 - Prefer `const` over `let`
 	- Avoid `var`
-- Use `===` and `!==` over `==` and `!=` except when comparing with null
+- Use `===` and `!==` over `==` and `!=`
 - Use Object.freeze() to make objects immutable where possible
-- Omit `void` before function calls, unless this function call is a IIFE
+- Use `void` before function calls that return promises to be discarded, or before IIFEs rather than semicolons
 - Declare only 1 variable per declaration statement, avoid `const x = 1, y = 2, z = 3`
 - When making large functions that return objects with many functions, consider if this would be more natural as a class with methods instead
 
