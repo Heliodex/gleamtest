@@ -86,18 +86,45 @@ pub fn listener(
   |> mist.supervised
 }
 
-/// Bind and serve `handler` on localhost at `port`, then sleep forever. The one-line bootstrap every app would otherwise repeat, now a supervision tree of just the listener.
+/// Bind and serve `handler` on localhost at `port` until SIGINT or SIGTERM. The one-line bootstrap every app would otherwise repeat: a supervision tree of just the listener, run by `run`.
 pub fn serve(
   port: Int,
   handler: fn(Request(Connection)) -> Response(ResponseData),
 ) -> Nil {
-  let started =
+  run(
     static_supervisor.new(strategy: static_supervisor.OneForOne)
-    |> static_supervisor.add(listener(port, handler))
-    |> static_supervisor.start
-  case started {
+    |> static_supervisor.add(listener(port, handler)),
+  )
+}
+
+@external(erlang, "ssr_shell_signals", "install")
+fn install_signal_handlers(target: process.Pid) -> Nil
+
+@external(erlang, "ssr_shell_signals", "stop")
+fn stop_supervisor(pid: process.Pid) -> Nil
+
+/// Start a supervision tree and run it until SIGINT or SIGTERM, then shut it down, and return once it is down. Children stop in the reverse of the order they were added, so a listener added last stops before the stores it serves, and each store closes its connection on the way out. Use it as the whole of an app's `main`.
+pub fn run(tree: static_supervisor.Builder) -> Nil {
+  // Trapping exits keeps the supervisor's own exit from killing this process, so it can wait for the shutdown to finish.
+  process.trap_exits(True)
+  case static_supervisor.start(tree) {
     Error(_) -> io.println("Failed to start server")
-    Ok(_) -> process.sleep_forever()
+    Ok(started) -> {
+      install_signal_handlers(process.self())
+      let signalled =
+        process.new_selector()
+        |> process.select_other(fn(_) { Nil })
+      process.selector_receive_forever(signalled)
+      io.println("Shutting down")
+
+      let down = process.monitor(started.pid)
+      stop_supervisor(started.pid)
+      let waiting =
+        process.new_selector()
+        |> process.select_specific_monitor(down, fn(_) { Nil })
+      let _ = process.selector_receive(waiting, 10_000)
+      io.println("Stopped")
+    }
   }
 }
 

@@ -3,6 +3,7 @@
 //// The glite driver reports a locked database as a typed Busy error, unlike the previous sqlight/esqlite driver, whose busy step crashed the calling process. The actor is retained because it serialises board reads and mutations in 1 place.
 
 import gleam/erlang/process.{type Subject}
+import gleam/io
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/otp/static_supervisor as supervisor
@@ -75,6 +76,7 @@ pub fn child(
     handle_message,
     fn(state) {
       let _ = glite.disconnect(state.connection)
+      io.println("todo_store: connection closed")
       Nil
     },
   )

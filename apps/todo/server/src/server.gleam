@@ -1,4 +1,3 @@
-import gleam/erlang/process
 import gleam/http/request.{type Request}
 import gleam/io
 import gleam/option
@@ -252,10 +251,9 @@ pub fn main() {
 
   // The store and the listener share one supervision tree. The store is added first, so it starts before any request can reach it, and each restarts on its own after a crash: a store restart reopens the database under the same name, so the listener's handler keeps working. A tree that keeps crashing gives up and takes the server down rather than looping.
   let handler = fn(req) { handle_request(store, today, routes, req) }
-  let assert Ok(_) =
+  ssr_shell.run(
     static_supervisor.new(strategy: static_supervisor.OneForOne)
     |> static_supervisor.add(todo_store.child(store, todo_store.default_path))
-    |> static_supervisor.add(ssr_shell.listener(4000, handler))
-    |> static_supervisor.start()
-  process.sleep_forever()
+    |> static_supervisor.add(ssr_shell.listener(4000, handler)),
+  )
 }
