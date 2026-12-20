@@ -23,6 +23,7 @@ import lustre/element.{type Element}
 import lustre/element/html
 import mist.{type Connection, type ResponseData}
 import simplifile
+import ssr_shell/signals
 
 pub fn string_response(status, body, headers) {
   HttpResponse(
@@ -97,12 +98,6 @@ pub fn serve(
   )
 }
 
-@external(erlang, "ssr_shell_signals", "install")
-fn install_signal_handlers(target: process.Pid) -> Nil
-
-@external(erlang, "ssr_shell_signals", "stop")
-fn stop_supervisor(pid: process.Pid) -> Nil
-
 /// Start a supervision tree and run it until SIGINT or SIGTERM, then shut it down, and return once it is down. Children stop in the reverse of the order they were added, so a listener added last stops before the stores it serves, and each store closes its connection on the way out. Use it as the whole of an app's `main`.
 pub fn run(tree: static_supervisor.Builder) -> Nil {
   // Trapping exits keeps the supervisor's own exit from killing this process, so it can wait for the shutdown to finish.
@@ -110,7 +105,7 @@ pub fn run(tree: static_supervisor.Builder) -> Nil {
   case static_supervisor.start(tree) {
     Error(_) -> io.println("Failed to start server")
     Ok(started) -> {
-      install_signal_handlers(process.self())
+      signals.install(process.self())
       let signalled =
         process.new_selector()
         |> process.select_other(fn(_) { Nil })
@@ -118,7 +113,7 @@ pub fn run(tree: static_supervisor.Builder) -> Nil {
       io.println("Shutting down")
 
       let down = process.monitor(started.pid)
-      stop_supervisor(started.pid)
+      signals.stop(started.pid)
       let waiting =
         process.new_selector()
         |> process.select_specific_monitor(down, fn(_) { Nil })
