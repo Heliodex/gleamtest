@@ -1,4 +1,4 @@
-//// The Gleam counterpart of the wt shelf example: a server-only app that shelves links with tags, searches them, and records a click every time a link is visited through `/go/{id}`. There is no client package, because the pages are rendered on the server and forms keep working as plain posts, progressively enhanced by the shared fragment script when JavaScript runs.
+//// The Gleam counterpart of the wt shelf example: a server-only app that shelves links with tags, searches them, and records a click every time a link is visited through `/go/{id}`. There is no client package, because the pages are rendered on the server and forms keep working as plain posts, progressively enhanced by the shared fragment client when JavaScript runs.
 
 import gleam/http/request.{type Request}
 import gleam/int
@@ -37,6 +37,10 @@ const link_pattern = "/links/{id}"
 const delete_link_pattern = "/links/{id}/delete"
 
 const go_pattern = "/go/{id}"
+
+/// Where the built fragment client tree is served from (see **scripts/build_fragment_client.sh**), relative to this package directory.
+const fragment_client_dir =
+  "../../packages/fragment_client/build/dev/javascript/"
 
 /// A link as shown on the shelf, with its tags, click count, and last click.
 pub type LinkCard {
@@ -807,7 +811,7 @@ fn index_fragment_view(
   )
 }
 
-/// The full index page: the heading and the add and search forms stay put, and the fragment sits in `#shelf`, the element the fragment script swaps into.
+/// The full index page: the heading and the add and search forms stay put, and the fragment sits in `#shelf`, the element the fragment client swaps into.
 fn index_view(
   links: List(LinkCard),
   tags: List(TagCount),
@@ -1133,7 +1137,7 @@ fn render_index_fragment(
   }
 }
 
-/// The index fragment as a successful form outcome. A load failure answers plain 500 text, which the fragment script leaves unswapped.
+/// The index fragment as a successful form outcome. A load failure answers plain 500 text, which the fragment client leaves unswapped.
 fn form_fragment(
   connection: Connection,
   q: String,
@@ -1149,7 +1153,7 @@ fn form_fragment(
   }
 }
 
-/// The index fragment carrying an error flash, with the `X-Form-Error` header the fragment script swaps on. A load failure answers plain 500 text instead.
+/// The index fragment carrying an error flash, with the `X-Form-Error` header the fragment client swaps on. A load failure answers plain 500 text instead.
 fn form_fragment_error(
   connection: Connection,
   q: String,
@@ -1318,9 +1322,6 @@ fn routes(connection: Connection) -> List(ssr_shell.Route) {
         #("Content-Type", "text/css; charset=utf-8"),
       ])
     }),
-    ssr_shell.route("GET", "/static/fragment-swap.js", fn(req, _) {
-      ssr_shell.serve_fragment_js(req)
-    }),
     ssr_shell.route("POST", links_path, fn(req, _) {
       handle_create(connection, req)
     }),
@@ -1355,8 +1356,9 @@ fn routes(connection: Connection) -> List(ssr_shell.Route) {
 }
 
 fn handle_request(connection: Connection, req: Request(HttpConnection)) {
-  ssr_shell.dispatch(routes(connection), req, fn(_) {
-    text_response(404, "Not found")
+  // Unmatched paths fall through to the built fragment client tree, so its modules resolve; anything that is not a module still answers 404 there.
+  ssr_shell.dispatch(routes(connection), req, fn(req) {
+    ssr_shell.serve_module(req, fragment_client_dir)
   })
 }
 

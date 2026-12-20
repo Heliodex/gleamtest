@@ -1,4 +1,4 @@
-//// The Gleam counterpart of the wt pantry example: a server-only shared pantry inventory. Form posts answer with just the items fragment when the request carries the `HX-Request` header (the inline script in the head sends it) and with the full page otherwise, so the same endpoints work with and without JavaScript.
+//// The Gleam counterpart of the wt pantry example: a server-only shared pantry inventory. Form posts answer with just the items fragment when the request carries the `HX-Request` header (the fragment client sends it) and with the full page otherwise, so the same endpoints work with and without JavaScript.
 
 import gleam/http/request.{type Request}
 import gleam/int
@@ -29,6 +29,10 @@ const items_path = "/items"
 const adjust_item_pattern = "/items/{id}/adjust"
 
 const delete_item_pattern = "/items/{id}/delete"
+
+/// Where the built fragment client tree is served from (see **scripts/build_fragment_client.sh**), relative to this package directory.
+const fragment_client_dir =
+  "../../packages/fragment_client/build/dev/javascript/"
 
 const max_quantity = 9999
 
@@ -525,7 +529,7 @@ fn page_view(
     ]),
     html.footer([attribute.class("foot")], [
       html.text(
-        "Rendered by Gleam on the server, swapped by a small inline script.",
+        "Rendered by Gleam on the server, swapped by a small Gleam client.",
       ),
     ]),
   ])
@@ -791,9 +795,6 @@ fn routes(connection: Connection) -> List(ssr_shell.Route) {
         #("Content-Type", "text/css; charset=utf-8"),
       ])
     }),
-    ssr_shell.route("GET", "/static/fragment-swap.js", fn(req, _) {
-      ssr_shell.serve_fragment_js(req)
-    }),
     ssr_shell.route("POST", items_path, fn(req, _) {
       handle_add(connection, req)
     }),
@@ -813,8 +814,9 @@ fn routes(connection: Connection) -> List(ssr_shell.Route) {
 }
 
 fn handle_request(connection: Connection, req: Request(HttpConnection)) {
-  ssr_shell.dispatch(routes(connection), req, fn(_) {
-    ssr_shell.string_response(404, "Not found", [])
+  // Unmatched paths fall through to the built fragment client tree, so its modules resolve; anything that is not a module still answers 404 there.
+  ssr_shell.dispatch(routes(connection), req, fn(req) {
+    ssr_shell.serve_module(req, fragment_client_dir)
   })
 }
 

@@ -368,7 +368,7 @@ pub fn int_param(
   int.parse(field_value(params, name, ""))
 }
 
-/// Whether this request carries an `HX-Request` header, as sent by the fragment script.
+/// Whether this request carries an `HX-Request` header, as sent by the fragment client.
 pub fn wants_fragment(req: Request(Connection)) -> Bool {
   case request.get_header(req, "hx-request") {
     Ok(_) -> True
@@ -438,73 +438,15 @@ pub fn read_text_body(
 
 // FRAGMENT SWAP CLIENT ----------------------------------------------------------
 
-/// The fragment-swap script: intercept submits of forms with a `data-target` attribute and typing in search forms with `data-fragment-search`, ask the server with the `HX-Request` header, and swap the answer into the target element. A GET form is requested with its fields as a query string and any other form as a POST body, matching what a native submit would send. A form whose target element is absent is left to submit natively. Error responses are swapped only when they carry an `X-Form-Error` header, and the form is reset on success when it carries `data-reset` (or the legacy `add-form` class).
-pub fn fragment_js() -> String {
-  string.join(
-    [
-      "let fragmentTimer = null;",
-      "async function swapFragment(form, url, options) {",
-      "  const selector = (form && form.dataset.target) || '#pantry';",
-      "  const target = document.querySelector(selector);",
-      "  if (!target) return;",
-      "  try {",
-      "    const res = await fetch(url, Object.assign({}, options || {}, {",
-      "      headers: { 'HX-Request': 'true' }",
-      "    }));",
-      "    const isFormError = res.headers.get('x-form-error') !== null;",
-      "    if (!res.ok && !isFormError) return;",
-      "    target.innerHTML = await res.text();",
-      "    if (form && res.ok && (form.dataset.reset !== undefined || form.classList.contains('add-form'))) form.reset();",
-      "  } catch (e) {",
-      "    return;",
-      "  }",
-      "}",
-      "document.addEventListener('input', function (e) {",
-      "  const form = e.target.closest ? e.target.closest('form[data-fragment-search]') : null;",
-      "  if (!form || e.target.name !== 'q') return;",
-      "  clearTimeout(fragmentTimer);",
-      "  fragmentTimer = setTimeout(function () {",
-      "    const url = form.dataset.fragmentUrl || form.action;",
-      "    swapFragment(form, url + '?' + new URLSearchParams(new FormData(form)).toString());",
-      "  }, 250);",
-      "});",
-      "document.addEventListener('submit', function (e) {",
-      "  const form = e.target;",
-      "  if (!form.dataset || !form.dataset.target) return;",
-      "  if (!document.querySelector(form.dataset.target)) return;",
-      "  if (form.dataset.confirm && !window.confirm(form.dataset.confirm)) {",
-      "    e.preventDefault();",
-      "    return;",
-      "  }",
-      "  e.preventDefault();",
-      "  const params = new URLSearchParams(new FormData(form));",
-      "  if (form.method.toLowerCase() === 'get') {",
-      "    swapFragment(form, form.action + '?' + params.toString());",
-      "  } else {",
-      "    swapFragment(form, form.action, { method: 'POST', body: params });",
-      "  }",
-      "});",
-    ],
-    "\n",
-  )
-}
+/// The module path of the built fragment client, from the `fragment_client` package (built by **scripts/build_fragment_client.sh**). Apps serve its build tree with `serve_module` at this path; until it is built the import fails and forms submit natively, which is exactly the unenhanced behaviour.
+pub const fragment_client_path = "/fragment_client/fragment_client.mjs"
 
-/// The `<script>` tag for the fragment-swap client, for the head extras of `page_shell_with_head`.
+/// The `<script>` tag that starts the typed fragment client, for the head extras of `page_shell_with_head`.
 pub fn fragment_script_tag() -> Element(a) {
   html.script(
-    [
-      attribute.src("/static/fragment-swap.js"),
-      attribute.attribute("defer", "defer"),
-    ],
-    "",
+    [attribute.type_("module")],
+    "import { main } from \"" <> fragment_client_path <> "\"\n\nmain()",
   )
-}
-
-/// Serve the fragment-swap script, for a route such as `GET /static/fragment-swap.js`.
-pub fn serve_fragment_js(_req: Request(Connection)) -> Response(ResponseData) {
-  string_response(200, fragment_js(), [
-    #("Content-Type", "text/javascript; charset=utf-8"),
-  ])
 }
 
 // STARTER STYLESHEET ------------------------------------------------------------

@@ -5,8 +5,11 @@ The Gleam counterpart of the wt shelf example: a server-only app that shelves li
 ## Run
 
 ```sh
+scripts/build_fragment_client.sh
 gleam run
 ```
+
+Run the build script first (from the repository root), and rebuild after changing **packages/fragment_client**. Without the build the shelf still serves and every form works, it just submits natively with a full page instead of swapping the `#shelf` fragment.
 
 The server listens on <http://localhost:4105>. Set no environment variables; the database path and port are fixed in the source.
 
