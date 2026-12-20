@@ -27,6 +27,17 @@ const schema_version = 1
 
 const page_size = 12
 
+/// Route patterns and paths, shared by the views' links and form actions and the route table below, so a rename is made once.
+const index_path = "/"
+
+const links_path = "/links"
+
+const link_pattern = "/links/{id}"
+
+const delete_link_pattern = "/links/{id}/delete"
+
+const go_pattern = "/go/{id}"
+
 /// A link as shown on the shelf, with its tags, click count, and last click.
 pub type LinkCard {
   LinkCard(
@@ -559,8 +570,8 @@ fn page_url(q: String, tag: String, page: Int) -> String {
     False -> params
   }
   case params {
-    [] -> "/"
-    _ -> "/?" <> uri.query_to_string(params)
+    [] -> index_path
+    _ -> index_path <> "?" <> uri.query_to_string(params)
   }
 }
 
@@ -637,9 +648,14 @@ fn link_card_view(
   }
   html.article([attribute.class("card")], [
     html.h2([], [
-      html.a([attribute.href("/links/" <> int.to_string(card.id))], [
-        html.text(card.title),
-      ]),
+      html.a(
+        [
+          attribute.href(
+            ssr_shell.fill_path(link_pattern, [#("id", int.to_string(card.id))]),
+          ),
+        ],
+        [html.text(card.title)],
+      ),
     ]),
     html.p([], [html.text(host_of(card.url))]),
     html.p([], [html.text(card.description)]),
@@ -656,14 +672,25 @@ fn link_card_view(
         <> card.created_at
         <> " · ",
       ),
-      html.a([attribute.href("/go/" <> int.to_string(card.id))], [
-        html.text("visit"),
-      ]),
+      html.a(
+        [
+          attribute.href(
+            ssr_shell.fill_path(go_pattern, [#("id", int.to_string(card.id))]),
+          ),
+        ],
+        [
+          html.text("visit"),
+        ],
+      ),
       html.text(" "),
       html.form(
         [
           attribute.method("post"),
-          attribute.action("/links/" <> int.to_string(card.id) <> "/delete"),
+          attribute.action(
+            ssr_shell.fill_path(delete_link_pattern, [
+              #("id", int.to_string(card.id)),
+            ]),
+          ),
           attribute.data("target", "#shelf"),
         ],
         [
@@ -808,7 +835,7 @@ fn index_view(
       [
         attribute.class("add-form"),
         attribute.method("post"),
-        attribute.action("/links"),
+        attribute.action(links_path),
         attribute.data("target", "#shelf"),
         attribute.data("reset", "true"),
       ],
@@ -851,7 +878,7 @@ fn index_view(
     html.form(
       [
         attribute.method("get"),
-        attribute.action("/"),
+        attribute.action(index_path),
         attribute.data("target", "#shelf"),
         attribute.data("fragment-search", "true"),
       ],
@@ -930,7 +957,7 @@ fn detail_view(detail: LinkDetail, q: String) -> Element(Nil) {
       list.map(clicks, fn(at) { html.tr([], [html.td([], [html.text(at)])]) })
   }
   html.main([], [
-    html.a([attribute.href("/")], [html.text("← all links")]),
+    html.a([attribute.href(index_path)], [html.text("← all links")]),
     html.section([attribute.class("card")], [
       html.p([], [html.text(host_of(card.url))]),
       html.h1([], [html.text(card.title)]),
@@ -958,13 +985,24 @@ fn detail_view(detail: LinkDetail, q: String) -> Element(Nil) {
         list.map(card.tags, fn(tag) { tag_chip(tag, q) }),
       ),
       html.p([], [
-        html.a([attribute.href("/go/" <> int.to_string(card.id))], [
-          html.text("Visit link"),
-        ]),
+        html.a(
+          [
+            attribute.href(
+              ssr_shell.fill_path(go_pattern, [#("id", int.to_string(card.id))]),
+            ),
+          ],
+          [
+            html.text("Visit link"),
+          ],
+        ),
         html.form(
           [
             attribute.method("post"),
-            attribute.action("/links/" <> int.to_string(card.id) <> "/delete"),
+            attribute.action(
+              ssr_shell.fill_path(delete_link_pattern, [
+                #("id", int.to_string(card.id)),
+              ]),
+            ),
           ],
           [html.button([attribute.type_("submit")], [html.text("Delete")])],
         ),
@@ -1175,7 +1213,7 @@ fn handle_create(connection: Connection, req: Request(HttpConnection)) {
           Ok(_) ->
             case is_hx {
               True -> form_fragment(connection, "", "", 1, True, False, "")
-              False -> ssr_shell.RedirectTo("/?added=1")
+              False -> ssr_shell.RedirectTo(index_path <> "?added=1")
             }
           Error(message) ->
             case is_hx {
@@ -1211,7 +1249,7 @@ fn handle_delete(
       Ok(_) ->
         case is_hx {
           True -> form_fragment(connection, q, tag, page, False, True, "")
-          False -> ssr_shell.RedirectTo("/?deleted=1")
+          False -> ssr_shell.RedirectTo(index_path <> "?deleted=1")
         }
       Error(message) ->
         case is_hx {
@@ -1252,7 +1290,7 @@ fn handle_go(connection: Connection, id: Int) {
 
 fn routes(connection: Connection) -> List(ssr_shell.Route) {
   [
-    ssr_shell.route("GET", "/", fn(req, _) {
+    ssr_shell.route("GET", index_path, fn(req, _) {
       let params = ssr_shell.query_params(req)
       let q = string.trim(ssr_shell.field_value(params, "q", ""))
       let tag = normalise_tag(ssr_shell.field_value(params, "tag", ""))
@@ -1283,10 +1321,10 @@ fn routes(connection: Connection) -> List(ssr_shell.Route) {
     ssr_shell.route("GET", "/static/fragment-swap.js", fn(req, _) {
       ssr_shell.serve_fragment_js(req)
     }),
-    ssr_shell.route("POST", "/links", fn(req, _) {
+    ssr_shell.route("POST", links_path, fn(req, _) {
       handle_create(connection, req)
     }),
-    ssr_shell.route("GET", "/links/{id}", fn(_, params) {
+    ssr_shell.route("GET", link_pattern, fn(_, params) {
       case ssr_shell.int_param(params, "id") {
         Error(_) -> text_response(404, "Not found")
         Ok(id) ->
@@ -1301,13 +1339,13 @@ fn routes(connection: Connection) -> List(ssr_shell.Route) {
           }
       }
     }),
-    ssr_shell.route("POST", "/links/{id}/delete", fn(req, params) {
+    ssr_shell.route("POST", delete_link_pattern, fn(req, params) {
       case ssr_shell.int_param(params, "id") {
         Error(_) -> text_response(404, "Not found")
         Ok(id) -> handle_delete(connection, req, id)
       }
     }),
-    ssr_shell.route("GET", "/go/{id}", fn(_, params) {
+    ssr_shell.route("GET", go_pattern, fn(_, params) {
       case ssr_shell.int_param(params, "id") {
         Error(_) -> text_response(404, "Not found")
         Ok(id) -> handle_go(connection, id)
