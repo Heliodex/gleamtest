@@ -17,7 +17,8 @@ import page.{
   UserChangedStatusFilter, UserNudgedHandle, UserPolled, UserPressedHandle,
   UserSelectedProject, UserSubmittedAddForm, UserSubmittedAddProjectForm,
   UserSubmittedDeleteForm, UserSubmittedDeleteProjectForm, UserSubmittedEditForm,
-  UserSubmittedToggleForm, UserTypedSearch, UserTypedTitle,
+  UserSubmittedMoveForm, UserSubmittedToggleForm, UserTypedSearch,
+  UserTypedTitle,
 }
 import plinth/browser/document
 import plinth/browser/element
@@ -185,6 +186,18 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
           Model(..model, busy: True, error: None),
           call_delete(page.field_int(fields, "id", -1)),
         )
+      }
+
+    UserSubmittedMoveForm(fields) ->
+      case model.busy {
+        True -> #(model, effect.none())
+        False -> {
+          let request = page.move_todo_request_from_fields(fields)
+          #(
+            Model(..model, busy: True, error: None),
+            call_move(request.id, request.index),
+          )
+        }
       }
 
     BoardReturned(Ok(board)) -> {

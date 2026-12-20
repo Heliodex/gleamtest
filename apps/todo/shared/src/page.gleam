@@ -19,8 +19,8 @@ import lustre/event
 import remote.{type RpcError}
 import shared.{
   type AddProjectRequest, type AddTodoRequest, type Board,
-  type DeleteProjectRequest, type EditTodoRequest, type Priority, type Project,
-  type Todo, High, Low, Medium,
+  type DeleteProjectRequest, type EditTodoRequest, type MoveTodoRequest,
+  type Priority, type Project, type Todo, High, Low, Medium,
 }
 
 /// Which tasks are shown by completion state.
@@ -64,6 +64,7 @@ pub type Message {
   UserSubmittedToggleForm(List(#(String, String)))
   UserSubmittedDeleteForm(List(#(String, String)))
   UserSubmittedEditForm(List(#(String, String)))
+  UserSubmittedMoveForm(List(#(String, String)))
   UserSubmittedAddProjectForm(List(#(String, String)))
   UserSubmittedDeleteProjectForm(List(#(String, String)))
   UserSelectedProject(Option(Int))
@@ -184,6 +185,16 @@ pub fn delete_project_request_from_fields(
   fields: List(#(String, String)),
 ) -> DeleteProjectRequest {
   shared.DeleteProjectRequest(id: field_int(fields, "id", -1))
+}
+
+/// Build a move-task request from submitted form fields. The target index arrives as the clicked submit button's value on both paths: posted natively without JavaScript, and supplied by `FormData`'s submitter with it.
+pub fn move_todo_request_from_fields(
+  fields: List(#(String, String)),
+) -> MoveTodoRequest {
+  shared.MoveTodoRequest(
+    id: field_int(fields, "id", -1),
+    index: field_int(fields, "index", 0),
+  )
 }
 
 pub fn view(model: Model) -> Element(Message) {
@@ -758,7 +769,7 @@ fn project_position(todos: List(Todo), task: Todo) -> Option(#(Int, Int)) {
   position(shared.todos_in_project(todos, task.project_id), task.id)
 }
 
-/// Up/down buttons: the reordering path for browsers without JavaScript. Each is a submit button whose own name/value supplies the target index, so one form serves both directions. The page's inline `js` class hides them (and shows the drag handle instead) before first paint whenever JavaScript runs.
+/// Up/down buttons: the reordering path for browsers without JavaScript, and for JavaScript browsers where dragging is unavailable (see the stylesheet). Each is a submit button whose own name/value supplies the target index, so one form serves both directions; with JavaScript `on_submit` intercepts the post exactly as the other forms do.
 fn view_move_buttons(
   busy: Bool,
   task: Todo,
@@ -783,6 +794,7 @@ fn view_move_buttons(
       attribute.class("todo__move"),
       attribute.method("post"),
       attribute.action("/todos/move"),
+      event.on_submit(UserSubmittedMoveForm),
     ],
     [
       html.input([
