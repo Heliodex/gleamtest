@@ -6,3 +6,4 @@ description = "Browser timers for Gleam clients: intervals, timeouts, and a Lust
 [dependencies]
 gleam_stdlib = ">= 1.0.3 and < 2.0.0"
 lustre = ">= 5.8.0 and < 6.0.0"
+plinth = ">= 0.11.0 and < 1.0.0"
