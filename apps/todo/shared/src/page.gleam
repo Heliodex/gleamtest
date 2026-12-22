@@ -41,6 +41,10 @@ pub type Model {
   Model(
     todos: List(Todo),
     projects: List(Project),
+    /// The revision of the board that is on screen.
+    revision: Int,
+    /// The newest board received from the server, which may be waiting for a request or a drag to finish.
+    latest: Option(Board),
     today: String,
     draft: String,
     busy: Bool,
@@ -72,8 +76,8 @@ pub type Message {
   UserChangedStatusFilter(String)
   UserChangedSortOrder(String)
   BoardReturned(Result(Board, RpcError))
-  /// A polling tick from the client's interval effect, asking for a fresh board.
-  UserPolled
+  /// A board that the server pushed over the event stream.
+  BoardPushed(Board)
   /// A `requestAnimationFrame` tick, carrying its timestamp in milliseconds.
   AnimationFrame(Float)
   /// Pointer pressed on a todo's drag handle, at this clientY.
@@ -94,6 +98,8 @@ pub fn initial_model() -> Model {
   Model(
     todos: [],
     projects: [],
+    revision: 0,
+    latest: None,
     today: "",
     draft: "",
     busy: False,
@@ -107,7 +113,13 @@ pub fn initial_model() -> Model {
 }
 
 pub fn model_with_board(board: Board, today: String) -> Model {
-  Model(..initial_model(), todos: board.todos, projects: board.projects, today:)
+  Model(
+    ..initial_model(),
+    todos: board.todos,
+    projects: board.projects,
+    revision: board.revision,
+    today:,
+  )
 }
 
 /// Form field names, used by the view's inputs, the parsers below, and the server and client handlers that read raw fields, so a rename is made once and cannot drift between the two paths.
@@ -128,6 +140,9 @@ pub const id_field = "id"
 pub const index_field = "index"
 
 /// Form action paths, used by the view's forms and the server's routes, so a rename is made once and cannot drift into a 404.
+/// The path of the server-sent event stream that pushes boards to the client.
+pub const events_path = "/events"
+
 pub const add_todo_path = "/todos/add"
 
 pub const edit_todo_path = "/todos/edit"
@@ -1034,7 +1049,8 @@ fn view_todo(
 
 pub fn model_to_json(model: Model) -> Json {
   json.object([
-    #("version", json.int(1)),
+    #("version", json.int(2)),
+    #("revision", json.int(model.revision)),
     #("todos", json.array(model.todos, shared.todo_to_json)),
     #("projects", json.array(model.projects, shared.project_to_json)),
     #("today", json.string(model.today)),
@@ -1047,7 +1063,8 @@ pub fn model_to_json(model: Model) -> Json {
 pub fn model_decoder() -> Decoder(Model) {
   use version <- decode.field("version", decode.int)
   case version {
-    1 -> {
+    2 -> {
+      use revision <- decode.field("revision", decode.int)
       use todos <- decode.field("todos", decode.list(shared.todo_decoder()))
       use projects <- decode.field(
         "projects",
@@ -1060,6 +1077,8 @@ pub fn model_decoder() -> Decoder(Model) {
       decode.success(Model(
         todos:,
         projects:,
+        revision:,
+        latest: None,
         today:,
         draft:,
         busy:,

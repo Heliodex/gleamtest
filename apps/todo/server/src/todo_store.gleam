@@ -2,7 +2,7 @@
 //// Runtime SQL failures are returned as errors to the caller, rather than crashing the store process. Startup failures still fail loudly, because a server with no usable database cannot serve anything.
 //// The glite driver reports a locked database as a typed Busy error, unlike the previous sqlight/esqlite driver, whose busy step crashed the calling process. The actor is retained because it serialises board reads and mutations in 1 place.
 
-import gleam/erlang/process.{type Subject}
+import gleam/erlang/process.{type Pid, type Subject}
 import gleam/io
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -18,6 +18,7 @@ import shared.{
   type Board, type Priority, type Project, type Todo, Board, Project, Todo,
 }
 import sqlite_actor
+import ssr_shell
 
 /// The database file that the server uses, relative to the server's working directory (where `dev.sh` runs it from).
 pub const default_path = "data/todos.db"
@@ -53,11 +54,17 @@ type Message {
   ToggleTodo(id: Int, reply_to: Subject(BoardResult))
   DeleteTodo(id: Int, reply_to: Subject(BoardResult))
   MoveTodo(id: Int, index: Int, reply_to: Subject(BoardResult))
+  Subscribe(subscriber: Subscriber, reply_to: Subject(Pid))
   Shutdown(reply_to: Subject(Nil))
 }
 
+/// A process that is told about every change, and how to tell it.
+type Subscriber {
+  Subscriber(owner: Pid, notify: fn(Board) -> Nil)
+}
+
 type State {
-  State(connection: Connection)
+  State(connection: Connection, revision: Int, subscribers: List(Subscriber))
 }
 
 /// Allocate a store that is not running yet, so the server can hold its handle before the supervision tree starts it with `child`.
@@ -72,7 +79,10 @@ pub fn child(
 ) -> supervision.ChildSpecification(Nil) {
   sqlite_actor.supervised(
     store.actor,
-    fn() { State(open_and_init(path)) },
+    // The revision starts from the clock, so that it keeps rising across restarts.
+    fn() {
+      State(open_and_init(path), ssr_shell.unix_seconds() * 1_000_000, [])
+    },
     handle_message,
     fn(state) {
       let _ = glite.disconnect(state.connection)
@@ -271,7 +281,9 @@ fn board(connection: Connection) -> BoardResult {
   case list_projects(connection) {
     Error(message) -> Error(message)
     Ok(projects) ->
-      result.map(list_all(connection), fn(todos) { Board(todos:, projects:) })
+      result.map(list_all(connection), fn(todos) {
+        Board(todos:, projects:, revision: 0)
+      })
   }
 }
 
@@ -321,11 +333,40 @@ fn move_in_transaction(
   }
 }
 
+fn stamp(result: BoardResult, revision: Int) -> BoardResult {
+  result.map(result, fn(board) { Board(..board, revision:) })
+}
+
+/// Answer a mutation, and push the new board to every subscriber that is still alive.
+fn publish(
+  state: State,
+  reply_to: Subject(BoardResult),
+  outcome: BoardResult,
+) -> Option(State) {
+  case outcome {
+    Error(message) -> {
+      process.send(reply_to, Error(message))
+      Some(state)
+    }
+    Ok(board) -> {
+      let revision = state.revision + 1
+      let board = Board(..board, revision:)
+      let subscribers =
+        list.filter(state.subscribers, fn(subscriber) {
+          process.is_alive(subscriber.owner)
+        })
+      list.each(subscribers, fn(subscriber) { subscriber.notify(board) })
+      process.send(reply_to, Ok(board))
+      Some(State(..state, revision:, subscribers:))
+    }
+  }
+}
+
 fn handle_message(message: Message, state: State) -> Option(State) {
   let connection = state.connection
   case message {
     ListBoard(reply_to) -> {
-      process.send(reply_to, board(connection))
+      process.send(reply_to, stamp(board(connection), state.revision))
       Some(state)
     }
 
@@ -343,8 +384,7 @@ fn handle_message(message: Message, state: State) -> Option(State) {
               ]),
               fn(_) { board(connection) },
             )
-          process.send(reply_to, result)
-          Some(state)
+          publish(state, reply_to, result)
         }
       }
 
@@ -363,8 +403,7 @@ fn handle_message(message: Message, state: State) -> Option(State) {
           False -> board(connection)
         }
       }
-      process.send(reply_to, result)
-      Some(state)
+      publish(state, reply_to, result)
     }
 
     AddTodo(title, project_id, priority, due, notes, reply_to) -> {
@@ -391,8 +430,7 @@ fn handle_message(message: Message, state: State) -> Option(State) {
           fn(_) { board(connection) },
         )
       }
-      process.send(reply_to, result)
-      Some(state)
+      publish(state, reply_to, result)
     }
 
     EditTodo(id, title, notes, priority, due, reply_to) -> {
@@ -419,8 +457,7 @@ fn handle_message(message: Message, state: State) -> Option(State) {
             )
         }
       }
-      process.send(reply_to, result)
-      Some(state)
+      publish(state, reply_to, result)
     }
 
     ToggleTodo(id, reply_to) -> {
@@ -431,8 +468,7 @@ fn handle_message(message: Message, state: State) -> Option(State) {
           ]),
           fn(_) { board(connection) },
         )
-      process.send(reply_to, result)
-      Some(state)
+      publish(state, reply_to, result)
     }
 
     DeleteTodo(id, reply_to) -> {
@@ -443,8 +479,7 @@ fn handle_message(message: Message, state: State) -> Option(State) {
           ]),
           fn(_) { board(connection) },
         )
-      process.send(reply_to, result)
-      Some(state)
+      publish(state, reply_to, result)
     }
 
     MoveTodo(id, index, reply_to) -> {
@@ -460,8 +495,17 @@ fn handle_message(message: Message, state: State) -> Option(State) {
           }
         }
       }
-      process.send(reply_to, result)
-      Some(state)
+      publish(state, reply_to, result)
+    }
+
+    Subscribe(subscriber, reply_to) -> {
+      // The current board is sent at once, which covers any change made since the page was rendered or the stream dropped.
+      case stamp(board(connection), state.revision) {
+        Ok(current) -> subscriber.notify(current)
+        Error(message) -> io.println("todo_store: " <> message)
+      }
+      process.send(reply_to, process.self())
+      Some(State(..state, subscribers: [subscriber, ..state.subscribers]))
     }
 
     Shutdown(reply_to) -> {
@@ -520,4 +564,10 @@ pub fn move_todo(store: Store, id: Int, index: Int) -> BoardResult {
 
 pub fn delete_todo(store: Store, id: Int) -> BoardResult {
   call(store, fn(reply_to) { DeleteTodo(id:, reply_to:) })
+}
+
+/// Have `notify` called with the current board now, and after every change, for as long as the calling process lives. Returns the store process, so the caller can tell when a restart has dropped the subscription.
+pub fn subscribe(store: Store, notify: fn(Board) -> Nil) -> Pid {
+  let owner = process.self()
+  call(store, fn(reply_to) { Subscribe(Subscriber(owner:, notify:), reply_to:) })
 }

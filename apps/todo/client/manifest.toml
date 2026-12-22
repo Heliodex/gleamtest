@@ -25,7 +25,6 @@ packages = [
   { name = "remote_client", version = "0.1.0", build_tools = ["gleam"], requirements = ["gleam_fetch", "gleam_http", "gleam_javascript", "gleam_json", "gleam_stdlib", "plinth", "remote"], source = "local", path = "../../../packages/remote_client" },
   { name = "shared", version = "1.0.0", build_tools = ["gleam"], requirements = ["gleam_json", "gleam_stdlib", "gleam_time", "listkit", "lustre", "remote", "springs"], source = "local", path = "../shared" },
   { name = "springs", version = "0.1.0", build_tools = ["gleam"], requirements = ["gleam_stdlib"], source = "local", path = "../../../packages/springs" },
-  { name = "timers", version = "0.1.0", build_tools = ["gleam"], requirements = ["gleam_stdlib", "lustre"], source = "local", path = "../../../packages/timers" },
 ]
 
 [requirements]
@@ -43,4 +42,3 @@ remote = { path = "../../../packages/remote" }
 remote_client = { path = "../../../packages/remote_client" }
 shared = { path = "../shared" }
 springs = { path = "../../../packages/springs" }
-timers = { path = "../../../packages/timers" }

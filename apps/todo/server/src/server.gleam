@@ -1,8 +1,13 @@
+import gleam/erlang/process.{type Pid, type Subject}
 import gleam/http/request.{type Request}
+import gleam/http/response
 import gleam/io
+import gleam/json
 import gleam/option
+import gleam/otp/actor
 import gleam/otp/static_supervisor
 import gleam/result
+import gleam/string_tree
 import mist.{type Connection}
 import page
 import rpc_server
@@ -171,19 +176,76 @@ fn app_routes(store: Store, today: String) -> List(ssr_shell.Route(body)) {
   ]
 }
 
+/// How often an idle event stream is written to, which finds closed connections and restarted stores.
+const heartbeat_ms = 15_000
+
+type StreamMessage {
+  Changed(shared.Board)
+  Heartbeat
+}
+
+type Stream {
+  Stream(subject: Subject(StreamMessage), store_pid: Pid)
+}
+
+/// Push the board to 1 browser as server-sent events, encoded as the RPC replies are. The stream is ended if the store restarts, so that the browser reconnects and subscribes again.
+fn events(store: Store, req: Request(Connection)) {
+  mist.server_sent_events(
+    request: req,
+    initial_response: response.new(200),
+    init: fn(subject) {
+      let store_pid =
+        todo_store.subscribe(store, fn(board) {
+          process.send(subject, Changed(board))
+        })
+      process.send_after(subject, heartbeat_ms, Heartbeat)
+      Stream(subject:, store_pid:)
+    },
+    loop: fn(stream: Stream, message, connection) {
+      let #(event, alive) = case message {
+        Changed(board) -> #(
+          mist.event(
+            string_tree.from_string(
+              json.to_string(shared.board_codec().to_json(board)),
+            ),
+          ),
+          True,
+        )
+        // Browsers ignore a named event that nothing listens for.
+        Heartbeat -> {
+          process.send_after(stream.subject, heartbeat_ms, Heartbeat)
+          #(
+            mist.event(string_tree.new()) |> mist.event_name("heartbeat"),
+            process.is_alive(stream.store_pid),
+          )
+        }
+      }
+      case alive, mist.send_event(connection, event) {
+        True, Ok(_) -> actor.continue(stream)
+        _, _ -> actor.stop()
+      }
+    },
+  )
+}
+
 fn handle_request(
   store: Store,
   today: String,
   rpc_routes,
   req: Request(Connection),
 ) {
-  ssr_shell.dispatch(app_routes(store, today), req, fn(req) {
-    case rpc_server.dispatch(rpc_routes, req) {
-      Ok(response) -> response
-      Error(Nil) ->
-        ssr_shell.serve_module(req, "../client/build/dev/javascript/")
-    }
-  })
+  // The stream needs the socket itself, so it is not one of the app routes.
+  case req.path == page.events_path {
+    True -> events(store, req)
+    False ->
+      ssr_shell.dispatch(app_routes(store, today), req, fn(req) {
+        case rpc_server.dispatch(rpc_routes, req) {
+          Ok(response) -> response
+          Error(Nil) ->
+            ssr_shell.serve_module(req, "../client/build/dev/javascript/")
+        }
+      })
+  }
 }
 
 /// The app's HTTP-level core, which the socket also goes through: the same page, fragment, and form routes, given a request and the fields its form body carried. Tests call this to exercise method and path to response, with no socket or RPC body.

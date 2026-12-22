@@ -53,6 +53,7 @@ pub fn board_round_trip_test() {
         Todo(..task(2, "Ship it", False), due: Some("2026-12-24")),
       ],
       projects: [Project(id: 1, name: "Inbox"), Project(id: 2, name: "Work")],
+      revision: 0,
     )
 
   board
@@ -109,6 +110,8 @@ pub fn page_model_round_trip_test() {
       status_filter: page.AllTasks,
       sort_order: page.ManualOrder,
       motion: page.no_motion(),
+      revision: 7,
+      latest: None,
     )
 
   model
@@ -124,7 +127,7 @@ pub fn page_model_decoder_rejects_unknown_version_test() {
   model
   |> page.model_to_json
   |> json.to_string
-  |> string.replace("\"version\":1", "\"version\":2")
+  |> string.replace("\"version\":2", "\"version\":3")
   |> json.parse(page.model_decoder())
   |> should.be_error()
 }
@@ -139,6 +142,7 @@ pub fn page_view_renders_todos_and_forms_test() {
           task(2, "Ship it", False),
         ],
         projects: [Project(id: 1, name: "Inbox")],
+        revision: 0,
       ),
       "2026-12-17",
     )
@@ -157,6 +161,7 @@ pub fn page_view_renders_move_buttons_test() {
       Board(
         todos: [task(1, "First", False), task(2, "Second", False)],
         projects: [Project(id: 1, name: "Inbox")],
+        revision: 0,
       ),
       "",
     )
@@ -185,6 +190,7 @@ pub fn page_view_renders_projects_badges_and_edit_test() {
           Todo(..task(2, "Work task", True), project_id: 2),
         ],
         projects: [Project(id: 1, name: "Inbox"), Project(id: 2, name: "Work")],
+        revision: 0,
       ),
       "2026-12-17",
     )
@@ -209,6 +215,7 @@ pub fn page_view_filters_by_project_search_and_status_test() {
           Todo(..task(2, "Write report", True), notes: "figures", project_id: 2),
         ],
         projects: [Project(id: 1, name: "Inbox"), Project(id: 2, name: "Work")],
+        revision: 0,
       ),
       "",
     )

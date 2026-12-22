@@ -1,3 +1,4 @@
+import gleam/erlang/process
 import gleam/option.{None, Some}
 import gleeunit
 import gleeunit/should
@@ -42,12 +43,13 @@ fn seed_two() -> TodoType {
 }
 
 fn board_with(todos: List(TodoType)) -> Board {
-  Board(todos:, projects: [inbox()])
+  Board(todos:, projects: [inbox()], revision: 0)
 }
 
 fn unwrap_board(result: todo_store.BoardResult) -> Board {
   let assert Ok(board) = result
-  board
+  // Revisions depend on the clock, so comparisons leave them out.
+  Board(..board, revision: 0)
 }
 
 // gleeunit test functions end in `_test`
@@ -232,12 +234,14 @@ pub fn todo_store_projects_and_edit_test() {
 
   todo_store.add_project(store, "  Work  ")
   |> unwrap_board
-  |> should.equal(
-    Board(todos: [seed_one(), seed_two()], projects: [
+  |> should.equal(Board(
+    todos: [seed_one(), seed_two()],
+    projects: [
       inbox(),
       Project(id: 2, name: "Work"),
-    ]),
-  )
+    ],
+    revision: 0,
+  ))
 
   // Blank project names are refused with the shared message, and nothing is stored.
   let before_projects = todo_store.snapshot(store)
@@ -262,22 +266,23 @@ pub fn todo_store_projects_and_edit_test() {
     "prepare figures",
   )
   |> unwrap_board
-  |> should.equal(
-    Board(todos: [seed_one(), seed_two(), work_report], projects: [
+  |> should.equal(Board(
+    todos: [seed_one(), seed_two(), work_report],
+    projects: [
       inbox(),
       Project(id: 2, name: "Work"),
-    ]),
-  )
+    ],
+    revision: 0,
+  ))
 
   // A stale project id falls back to the first project instead of failing.
   todo_store.add_todo(store, "Fallback", 99, Medium, None, "")
   |> unwrap_board
-  |> should.equal(
-    Board(
-      todos: [seed_one(), seed_two(), task(4, "Fallback", False), work_report],
-      projects: [inbox(), Project(id: 2, name: "Work")],
-    ),
-  )
+  |> should.equal(Board(
+    todos: [seed_one(), seed_two(), task(4, "Fallback", False), work_report],
+    projects: [inbox(), Project(id: 2, name: "Work")],
+    revision: 0,
+  ))
 
   let edited =
     Todo(
@@ -295,12 +300,11 @@ pub fn todo_store_projects_and_edit_test() {
     Some("2027-04-02"),
   )
   |> unwrap_board
-  |> should.equal(
-    Board(
-      todos: [seed_one(), seed_two(), task(4, "Fallback", False), edited],
-      projects: [inbox(), Project(id: 2, name: "Work")],
-    ),
-  )
+  |> should.equal(Board(
+    todos: [seed_one(), seed_two(), task(4, "Fallback", False), edited],
+    projects: [inbox(), Project(id: 2, name: "Work")],
+    revision: 0,
+  ))
 
   // Deleting a project deletes its tasks.
   todo_store.delete_project(store, 2)
@@ -335,5 +339,21 @@ pub fn todo_store_moves_within_project_test() {
     Todo(..task(3, "work one", False), project_id: 2),
   ])
 
+  todo_store.stop(store)
+}
+
+pub fn subscribers_get_the_current_board_and_then_each_change_test() {
+  let store = todo_store.start_at(":memory:")
+  let boards = process.new_subject()
+  todo_store.subscribe(store, process.send(boards, _))
+  let assert Ok(first) = process.receive(boards, 1000)
+
+  let assert Ok(added) = todo_store.toggle_todo(store, 1)
+  process.receive(boards, 1000) |> should.equal(Ok(added))
+  { added.revision > first.revision } |> should.be_true
+
+  // A refused change pushes nothing.
+  let _ = todo_store.add_project(store, " ")
+  process.receive(boards, 100) |> should.be_error
   todo_store.stop(store)
 }

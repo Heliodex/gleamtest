@@ -183,9 +183,10 @@ pub type Todo {
   )
 }
 
-/// A complete snapshot of the board. Every mutation returns the whole snapshot, so clients can replace their model wholesale instead of reconciling deltas.
+/// A complete snapshot of the board. The revision rises with every change, so that a client never replaces a board with an older one.
+/// Every mutation returns the whole snapshot, so clients can replace their model wholesale instead of reconciling deltas.
 pub type Board {
-  Board(todos: List(Todo), projects: List(Project))
+  Board(todos: List(Todo), projects: List(Project), revision: Int)
 }
 
 pub type ListTodosRequest {
@@ -294,13 +295,15 @@ pub fn board_to_json(board: Board) -> Json {
   json.object([
     #("todos", json.array(board.todos, todo_to_json)),
     #("projects", json.array(board.projects, project_to_json)),
+    #("revision", json.int(board.revision)),
   ])
 }
 
 pub fn board_decoder() -> Decoder(Board) {
   use todos <- decode.field("todos", decode.list(todo_decoder()))
   use projects <- decode.field("projects", decode.list(project_decoder()))
-  decode.success(Board(todos:, projects:))
+  use revision <- decode.field("revision", decode.int)
+  decode.success(Board(todos:, projects:, revision:))
 }
 
 pub fn board_codec() -> Codec(Board) {

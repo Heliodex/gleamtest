@@ -6,7 +6,6 @@ target = "javascript"
 shared = { path = "../shared" }
 remote = { path = "../../../packages/remote" }
 remote_client = { path = "../../../packages/remote_client" }
-timers = { path = "../../../packages/timers" }
 listkit = { path = "../../../packages/listkit" }
 listkit_client = { path = "../../../packages/listkit_client" }
 springs = { path = "../../../packages/springs" }

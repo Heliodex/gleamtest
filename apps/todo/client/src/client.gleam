@@ -1,4 +1,5 @@
 import gleam/dict
+import gleam/dynamic/decode
 import gleam/int
 import gleam/io
 import gleam/javascript/promise
@@ -12,25 +13,26 @@ import listkit_client
 import lustre
 import lustre/effect.{type Effect}
 import page.{
-  type Message, type Model, AnimationFrame, BoardReturned, DragMeasured, Model,
-  NudgeMeasured, PointerMoved, PointerReleased, UserChangedSortOrder,
-  UserChangedStatusFilter, UserNudgedHandle, UserPolled, UserPressedHandle,
-  UserSelectedProject, UserSubmittedAddForm, UserSubmittedAddProjectForm,
-  UserSubmittedDeleteForm, UserSubmittedDeleteProjectForm, UserSubmittedEditForm,
-  UserSubmittedMoveForm, UserSubmittedToggleForm, UserTypedSearch,
-  UserTypedTitle,
+  type Message, type Model, AnimationFrame, BoardPushed, BoardReturned,
+  DragMeasured, Model, NudgeMeasured, PointerMoved, PointerReleased,
+  UserChangedSortOrder, UserChangedStatusFilter, UserNudgedHandle,
+  UserPressedHandle, UserSelectedProject, UserSubmittedAddForm,
+  UserSubmittedAddProjectForm, UserSubmittedDeleteForm,
+  UserSubmittedDeleteProjectForm, UserSubmittedEditForm, UserSubmittedMoveForm,
+  UserSubmittedToggleForm, UserTypedSearch, UserTypedTitle,
 }
 import plinth/browser/document
 import plinth/browser/element
+import plinth/browser/eventsource
+import plinth/browser/message_event
 import remote
 import rpc_client
 import shared.{
-  type AddProjectRequest, type AddTodoRequest, type DeleteProjectRequest,
-  type EditTodoRequest, type Todo, DeleteTodoRequest, MoveTodoRequest,
-  ToggleTodoRequest,
+  type AddProjectRequest, type AddTodoRequest, type Board,
+  type DeleteProjectRequest, type EditTodoRequest, type Todo, DeleteTodoRequest,
+  MoveTodoRequest, ToggleTodoRequest,
 }
 import spring
-import timers
 
 pub fn main() {
   let app = lustre.application(init, update, page.view)
@@ -63,19 +65,21 @@ fn initial_model_from_page() -> Model {
 // UPDATE ----------------------------------------------------------------------
 
 fn init(model: Model) -> #(Model, Effect(Message)) {
-  // No window-level listeners to install beyond polling: while a drag is active the root element carries pointer handlers (see `page.view`), and the handle press that starts a drag is a Lustre handler too.
-  #(model, timers.every(5000, UserPolled))
+  // No window-level listeners to install beyond the event stream: while a drag is active the root element carries pointer handlers (see `page.view`), and the handle press that starts a drag is a Lustre handler too.
+  #(model, listen())
 }
 
 fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
+  let #(model, first) = handle(model, message)
+  let #(model, second) = catch_up(model)
+  #(model, effect.batch([first, second]))
+}
+
+fn handle(model: Model, message: Message) -> #(Model, Effect(Message)) {
   case message {
     UserTypedTitle(text) -> #(Model(..model, draft: text), effect.none())
 
-    UserPolled ->
-      case model.busy, model.motion.drag {
-        False, None -> #(model, call_list())
-        _, _ -> #(model, effect.none())
-      }
+    BoardPushed(board) -> #(remember(model, board), effect.none())
 
     UserSubmittedAddForm(fields) ->
       case model.busy {
@@ -200,28 +204,13 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
       }
 
     BoardReturned(Ok(board)) -> {
-      let motion =
-        listkit.reconcile(model.motion, model.todos, board.todos, fn(task) {
-          task.id
-        })
-      let #(motion, frame) =
-        listkit_client.ensure_frame_loop(motion, AnimationFrame)
-      #(
-        Model(
-          ..model,
-          todos: board.todos,
-          projects: board.projects,
-          draft: "",
-          busy: False,
-          error: None,
-          selected_project: validated_selected_project(
-            model.selected_project,
-            board.projects,
-          ),
-          motion:,
-        ),
-        frame,
-      )
+      let model =
+        Model(..remember(model, board), draft: "", busy: False, error: None)
+      // A newer board may already have been pushed, in which case this reply is out of date.
+      case board.revision >= model.revision {
+        True -> show(model, board)
+        False -> #(model, effect.none())
+      }
     }
 
     AnimationFrame(now) -> {
@@ -306,19 +295,62 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
       }
 
     // A refusal carries the shared message, so it reads the same as the client-side check that would have caught it.
-    BoardReturned(Error(remote.Refused(message))) -> #(
-      Model(..model, busy: False, error: Some(message)),
-      effect.none(),
-    )
+    BoardReturned(Error(remote.Refused(message))) -> fail(model, message)
 
-    BoardReturned(Error(error)) -> #(
-      Model(
-        ..model,
-        busy: False,
-        error: Some("Error: " <> string.inspect(error)),
+    BoardReturned(Error(error)) ->
+      fail(model, "Error: " <> string.inspect(error))
+  }
+}
+
+// SERVER BOARDS ---------------------------------------------------------------
+
+/// Keep `board` if it is the newest one seen from the server.
+fn remember(model: Model, board: Board) -> Model {
+  case model.latest {
+    Some(latest) if latest.revision > board.revision -> model
+    _ -> Model(..model, latest: Some(board))
+  }
+}
+
+/// Put a server board on screen, animating whatever it adds, removes, or moves.
+fn show(model: Model, board: Board) -> #(Model, Effect(Message)) {
+  let motion =
+    listkit.reconcile(model.motion, model.todos, board.todos, fn(task) {
+      task.id
+    })
+  let #(motion, frame) =
+    listkit_client.ensure_frame_loop(motion, AnimationFrame)
+  #(
+    Model(
+      ..model,
+      todos: board.todos,
+      projects: board.projects,
+      revision: board.revision,
+      selected_project: validated_selected_project(
+        model.selected_project,
+        board.projects,
       ),
-      effect.none(),
-    )
+      motion:,
+    ),
+    frame,
+  )
+}
+
+/// A failed change is reported, and the last server board is shown again, which undoes a reorder that was shown early.
+fn fail(model: Model, message: String) -> #(Model, Effect(Message)) {
+  let model = Model(..model, busy: False, error: Some(message))
+  case model.latest {
+    Some(board) -> show(model, board)
+    None -> #(model, effect.none())
+  }
+}
+
+/// Show a board that arrived while a request or a drag was in progress.
+fn catch_up(model: Model) -> #(Model, Effect(Message)) {
+  case model.busy, model.motion.drag, model.latest {
+    False, None, Some(board) if board.revision > model.revision ->
+      show(model, board)
+    _, _, _ -> #(model, effect.none())
   }
 }
 
@@ -417,13 +449,26 @@ fn validated_selected_project(
   }
 }
 
-fn call_list() -> Effect(Message) {
+/// Subscribe to the boards that the server pushes. The browser reconnects by itself if the stream drops.
+fn listen() -> Effect(Message) {
   effect.from(fn(dispatch) {
-    let _ =
-      rpc_client.invoke(shared.list_todos_func(), shared.ListTodosRequest)
-      |> promise.map(fn(result) { dispatch(BoardReturned(result)) })
-
-    Nil
+    case eventsource.constructor() {
+      Error(Nil) -> io.println("Live updates are not available")
+      Ok(open) ->
+        eventsource.on_message(open(page.events_path, False), fn(event) {
+          case decode.run(message_event.data(event), decode.string) {
+            Error(_) -> io.println("A pushed event carried no text")
+            Ok(text) ->
+              case json.parse(text, shared.board_codec().decoder) {
+                Ok(board) -> dispatch(BoardPushed(board))
+                Error(error) ->
+                  io.println(
+                    "Failed to decode pushed board: " <> string.inspect(error),
+                  )
+              }
+          }
+        })
+    }
   })
 }
 
