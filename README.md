@@ -38,11 +38,10 @@ Apps live under **apps/**, with 1 directory per package inside each app. The mai
 ## Test
 
 ```bash
-cd apps/todo/shared && gleam test
-cd ../server && gleam test
-cd ../client && gleam build
-cd .. && python3 scripts/check_comments.py
+./scripts/test.sh
 ```
+
+This checks formatting, comments, and dependency constraints, then runs the tests of every app and package that has them. The shared tests are run on both JavaScript and Erlang. GitHub Actions runs the same script on every push and pull request.
 
 The shared tests cover the codecs, the model round trip, the rendered view, the filtering, and the reorder helpers. The server tests cover CRUD, restart persistence, the version 1 to version 2 migration, projects, editing, and per-project moves.
 
