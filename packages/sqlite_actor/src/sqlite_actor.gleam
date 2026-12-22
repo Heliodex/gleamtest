@@ -114,7 +114,7 @@ pub fn migrate(
     glite.user_version(connection),
     describe,
   ))
-  let newest = list.fold(steps, current, fn(acc, step) { int.max(acc, step.0) })
+  let newest = list.fold(steps, 0, fn(acc, step) { int.max(acc, step.0) })
   case current > newest {
     True -> Error("unsupported schema version " <> int.to_string(current))
     False -> {
