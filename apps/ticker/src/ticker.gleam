@@ -23,6 +23,12 @@ const port = 4103
 
 const slot_seconds = 2
 
+/// How many times a job is delivered before it is given up on.
+const max_attempts = 3
+
+/// The most jobs delivered on 1 tick, so that a backlog does not hold up the beats for long.
+const jobs_per_tick = 5
+
 pub type Beat {
   Beat(slot: Int, at: String, level: String)
 }
@@ -47,9 +53,16 @@ pub fn level_for_slot(slot: Int) -> String {
 }
 
 pub fn migrate(connection: Connection) -> Result(Nil, String) {
-  result.map(sqlite_actor.migrate(connection, [#(1, schema_sql())]), fn(_) {
-    Nil
-  })
+  result.map(
+    sqlite_actor.migrate(connection, [
+      #(1, schema_sql()),
+      #(
+        2,
+        "ALTER TABLE jobs ADD COLUMN next_attempt_at INTEGER NOT NULL DEFAULT 0",
+      ),
+    ]),
+    fn(_) { Nil },
+  )
 }
 
 fn schema_sql() -> String {
@@ -111,18 +124,69 @@ pub fn enqueue_beat(
   }
 }
 
-/// Mark the job for `slot` delivered, counting the attempt.
+/// Mark the job for `slot` delivered. The endpoint that receives the job calls this, and receiving it again changes nothing.
 pub fn complete_job(connection: Connection, slot: Int) -> Result(Nil, String) {
+  case
+    glite.exec(connection, "UPDATE jobs SET status = 'done' WHERE slot = ?", [
+      glite.int(slot),
+    ])
+  {
+    Ok(_) -> Ok(Nil)
+    Error(error) -> Error(db_error(error))
+  }
+}
+
+/// The slots of the pending jobs that are due at `now`, in Unix seconds, oldest first.
+pub fn due_jobs(connection: Connection, now: Int) -> Result(List(Int), String) {
+  let slot_decoder = {
+    use slot <- row.element(0, row.int)
+    row.success(slot)
+  }
+  result.map_error(
+    glite.query(
+      connection,
+      "SELECT slot FROM jobs WHERE status = 'pending' AND next_attempt_at <= ? ORDER BY next_attempt_at, slot LIMIT ?",
+      [glite.int(now), glite.int(jobs_per_tick)],
+      slot_decoder,
+    ),
+    db_error,
+  )
+}
+
+/// Count 1 delivery attempt. A job that is still pending waits twice as long after each attempt, and is marked dead after the last one.
+fn record_attempt(
+  connection: Connection,
+  slot: Int,
+  now: Int,
+) -> Result(Nil, String) {
   case
     glite.exec(
       connection,
-      "UPDATE jobs SET status = 'done', attempts = attempts + 1 WHERE slot = ?",
-      [glite.int(slot)],
+      "UPDATE jobs SET attempts = attempts + 1, status = CASE WHEN status = 'pending' AND attempts + 1 >= ? THEN 'dead' ELSE status END, next_attempt_at = ? + (? << attempts) WHERE slot = ?",
+      [
+        glite.int(max_attempts),
+        glite.int(now),
+        glite.int(slot_seconds),
+        glite.int(slot),
+      ],
     )
   {
     Ok(_) -> Ok(Nil)
     Error(error) -> Error(db_error(error))
   }
+}
+
+/// Deliver every due job and count the attempt. `deliver` sends the job to the endpoint, which marks it done, so a job that stays pending is tried again. A crash before the attempt is counted repeats the delivery, so the endpoint must accept a job twice.
+pub fn run_due_jobs(
+  connection: Connection,
+  now: Int,
+  deliver: fn(Int) -> Nil,
+) -> Result(Nil, String) {
+  use slots <- result.try(due_jobs(connection, now))
+  list.try_each(slots, fn(slot) {
+    deliver(slot)
+    record_attempt(connection, slot, now)
+  })
 }
 
 pub fn list_beats(connection: Connection) -> Result(List(Beat), String) {
@@ -204,8 +268,12 @@ fn tick_loop(connection: Connection) -> Nil {
   process.sleep(slot_seconds * 1000)
   let #(slot, at) = now_slot_and_at()
   case enqueue_beat(connection, slot, at) {
-    Ok(_) -> deliver_job(slot)
+    Ok(_) -> Nil
     Error(message) -> io.println("ticker enqueue failed: " <> message)
+  }
+  case run_due_jobs(connection, ssr_shell.unix_seconds(), deliver_job) {
+    Ok(_) -> Nil
+    Error(message) -> io.println("ticker delivery failed: " <> message)
   }
   tick_loop(connection)
 }
