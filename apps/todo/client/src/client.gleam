@@ -4,7 +4,6 @@ import gleam/dict
 import gleam/dynamic/decode
 import gleam/int
 import gleam/io
-import gleam/javascript/promise
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -27,13 +26,9 @@ import plinth/browser/document
 import plinth/browser/element
 import plinth/browser/eventsource
 import plinth/browser/message_event
-import remote
+import remote.{type RemoteFunc}
 import rpc_client
-import shared.{
-  type AddProjectRequest, type AddTodoRequest, type Board,
-  type DeleteProjectRequest, type EditTodoRequest, type Todo, DeleteTodoRequest,
-  MoveTodoRequest, ToggleTodoRequest,
-}
+import shared.{type Board, type Todo, MoveTodoRequest}
 import spring
 
 pub fn main() {
@@ -93,17 +88,27 @@ fn handle(model: Model, message: Message) -> #(Model, Effect(Message)) {
         "" -> list.key_set(fields, forms.title_field, model.draft)
         _ -> fields
       }
-      submit(model, forms.add_todo(), fields, call_add)
+      submit(model, forms.add_todo(), fields, call(shared.add_todo_func()))
     }
 
     UserSubmittedEditForm(fields) ->
-      submit(model, forms.edit_todo(), fields, call_edit)
+      submit(model, forms.edit_todo(), fields, call(shared.edit_todo_func()))
 
     UserSubmittedAddProjectForm(fields) ->
-      submit(model, forms.add_project(), fields, call_add_project)
+      submit(
+        model,
+        forms.add_project(),
+        fields,
+        call(shared.add_project_func()),
+      )
 
     UserSubmittedDeleteProjectForm(fields) ->
-      submit(model, forms.delete_project(), fields, call_delete_project)
+      submit(
+        model,
+        forms.delete_project(),
+        fields,
+        call(shared.delete_project_func()),
+      )
 
     UserSelectedProject(selected) -> #(
       Model(..model, selected_project: selected),
@@ -123,19 +128,23 @@ fn handle(model: Model, message: Message) -> #(Model, Effect(Message)) {
     )
 
     UserSubmittedToggleForm(fields) ->
-      submit(model, forms.toggle_todo(), fields, fn(request) {
-        call_toggle(request.id)
-      })
+      submit(
+        model,
+        forms.toggle_todo(),
+        fields,
+        call(shared.toggle_todo_func()),
+      )
 
     UserSubmittedDeleteForm(fields) ->
-      submit(model, forms.delete_todo(), fields, fn(request) {
-        call_delete(request.id)
-      })
+      submit(
+        model,
+        forms.delete_todo(),
+        fields,
+        call(shared.delete_todo_func()),
+      )
 
     UserSubmittedMoveForm(fields) ->
-      submit(model, forms.move_todo(), fields, fn(request) {
-        call_move(request.id, request.index)
-      })
+      submit(model, forms.move_todo(), fields, call(shared.move_todo_func()))
 
     BoardReturned(Ok(board)) -> {
       let model =
@@ -364,19 +373,19 @@ fn drop(model: Model, drag: Drag) -> #(Model, Effect(Message)) {
         error: None,
         motion:,
       ),
-      effect.batch([frame, call_move(drag.id, drag.to_index)]),
+      effect.batch([
+        frame,
+        call(shared.move_todo_func())(MoveTodoRequest(drag.id, drag.to_index)),
+      ]),
     )
   }
 }
 
-fn call_move(id: Int, index: Int) -> Effect(Message) {
-  effect.from(fn(dispatch) {
-    let _ =
-      rpc_client.invoke(shared.move_todo_func(), MoveTodoRequest(id:, index:))
-      |> promise.map(fn(result) { dispatch(BoardReturned(result)) })
+// REMOTE CALLS ----------------------------------------------------------------
 
-    Nil
-  })
+/// The effect that sends a request to `func`, whose reply is the new board.
+fn call(func: RemoteFunc(request, Board)) -> fn(request) -> Effect(Message) {
+  rpc_client.invoke(func, _, BoardReturned)
 }
 
 // MOTION ----------------------------------------------------------------------
@@ -425,65 +434,5 @@ fn listen() -> Effect(Message) {
           }
         })
     }
-  })
-}
-
-fn call_add(request: AddTodoRequest) -> Effect(Message) {
-  effect.from(fn(dispatch) {
-    let _ =
-      rpc_client.invoke(shared.add_todo_func(), request)
-      |> promise.map(fn(result) { dispatch(BoardReturned(result)) })
-
-    Nil
-  })
-}
-
-fn call_edit(request: EditTodoRequest) -> Effect(Message) {
-  effect.from(fn(dispatch) {
-    let _ =
-      rpc_client.invoke(shared.edit_todo_func(), request)
-      |> promise.map(fn(result) { dispatch(BoardReturned(result)) })
-
-    Nil
-  })
-}
-
-fn call_toggle(id: Int) -> Effect(Message) {
-  effect.from(fn(dispatch) {
-    let _ =
-      rpc_client.invoke(shared.toggle_todo_func(), ToggleTodoRequest(id: id))
-      |> promise.map(fn(result) { dispatch(BoardReturned(result)) })
-
-    Nil
-  })
-}
-
-fn call_delete(id: Int) -> Effect(Message) {
-  effect.from(fn(dispatch) {
-    let _ =
-      rpc_client.invoke(shared.delete_todo_func(), DeleteTodoRequest(id: id))
-      |> promise.map(fn(result) { dispatch(BoardReturned(result)) })
-
-    Nil
-  })
-}
-
-fn call_add_project(request: AddProjectRequest) -> Effect(Message) {
-  effect.from(fn(dispatch) {
-    let _ =
-      rpc_client.invoke(shared.add_project_func(), request)
-      |> promise.map(fn(result) { dispatch(BoardReturned(result)) })
-
-    Nil
-  })
-}
-
-fn call_delete_project(request: DeleteProjectRequest) -> Effect(Message) {
-  effect.from(fn(dispatch) {
-    let _ =
-      rpc_client.invoke(shared.delete_project_func(), request)
-      |> promise.map(fn(result) { dispatch(BoardReturned(result)) })
-
-    Nil
   })
 }

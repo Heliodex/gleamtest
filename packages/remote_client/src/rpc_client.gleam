@@ -10,6 +10,7 @@ import gleam/javascript/promise.{type Promise}
 import gleam/json
 import gleam/string
 import gleam/uri
+import lustre/effect.{type Effect}
 import plinth/browser/location
 import plinth/browser/window
 import remote.{
@@ -18,6 +19,17 @@ import remote.{
 
 /// Call a remote function on the server, exactly as `Invoke` does in `goweb`. The compiler guarantees `arg` is the `RemoteFunc`'s request type and the result its response type, because both come from the same `RemoteFunc(req, res)` value.
 pub fn invoke(
+  func: RemoteFunc(req, res),
+  arg: req,
+  to_message: fn(Result(res, RpcError)) -> msg,
+) -> Effect(msg) {
+  use dispatch <- effect.from
+  let _ =
+    promise.map(send(func, arg), fn(result) { dispatch(to_message(result)) })
+  Nil
+}
+
+fn send(
   func: RemoteFunc(req, res),
   arg: req,
 ) -> Promise(Result(res, RpcError)) {

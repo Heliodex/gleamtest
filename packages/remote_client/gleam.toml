@@ -1,9 +1,10 @@
 name = "remote_client"
 version = "0.1.0"
 target = "javascript"
-description = "Client half of the remote package: invoke a RemoteFunc over fetch"
+description = "Client half of the remote package: invoke a RemoteFunc over fetch, as a Lustre effect"
 
 [dependencies]
+lustre = ">= 5.8.0 and < 6.0.0"
 remote = { path = "../remote" }
 gleam_stdlib = ">= 1.0.3 and < 2.0.0"
 gleam_http = ">= 4.3.0 and < 5.0.0"
