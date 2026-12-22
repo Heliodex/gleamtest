@@ -212,17 +212,12 @@ fn events(store: Store, req: Request(Connection)) {
   )
 }
 
-fn handle_request(
-  store: Store,
-  today: String,
-  rpc_routes,
-  req: Request(Connection),
-) {
+fn handle_request(store: Store, rpc_routes, req: Request(Connection)) {
   // The stream needs the socket itself, so it is not one of the app routes.
   case req.path == page.events_path {
     True -> events(store, req)
     False ->
-      ssr_shell.dispatch(app_routes(store, today), req, fn(req) {
+      ssr_shell.dispatch(app_routes(store, shared.today()), req, fn(req) {
         case rpc_server.dispatch(rpc_routes, req) {
           Ok(response) -> response
           Error(Nil) ->
@@ -248,7 +243,6 @@ pub fn main() {
   io.println("Hello from server!")
 
   let store = todo_store.new()
-  let today = ssr_shell.today_string()
 
   // One line per endpoint, however many there are: the route list is the whole registry, and dispatch replaces the per-endpoint nested case this used to be.
   let routes = [
@@ -303,7 +297,7 @@ pub fn main() {
   ]
 
   // The store and the listener share one supervision tree. The store is added first, so it starts before any request can reach it, and each restarts on its own after a crash: a store restart reopens the database under the same name, so the listener's handler keeps working. A tree that keeps crashing gives up and takes the server down rather than looping.
-  let handler = fn(req) { handle_request(store, today, routes, req) }
+  let handler = fn(req) { handle_request(store, routes, req) }
   ssr_shell.run(
     static_supervisor.new(strategy: static_supervisor.OneForOne)
     |> static_supervisor.add(todo_store.child(store, todo_store.default_path))

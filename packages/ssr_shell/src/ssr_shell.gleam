@@ -522,17 +522,6 @@ pub fn wants_fragment(req: Request(body)) -> Bool {
 
 // DATE AND TIME ---------------------------------------------------------------
 
-/// The current UTC date in `YYYY-MM-DD` form.
-pub fn today_string() -> String {
-  let #(date, _) =
-    timestamp.system_time() |> timestamp.to_calendar(calendar.utc_offset)
-  string.pad_start(int.to_string(date.year), 4, "0")
-  <> "-"
-  <> string.pad_start(int.to_string(calendar.month_to_int(date.month)), 2, "0")
-  <> "-"
-  <> string.pad_start(int.to_string(date.day), 2, "0")
-}
-
 /// The current time as an RFC 3339 string in UTC.
 pub fn now_rfc3339() -> String {
   timestamp.to_rfc3339(timestamp.system_time(), calendar.utc_offset)

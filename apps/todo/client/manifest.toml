@@ -23,9 +23,10 @@ packages = [
   { name = "lustre", version = "5.8.0", build_tools = ["gleam"], requirements = ["gleam_erlang", "gleam_json", "gleam_otp", "gleam_stdlib", "houdini"], otp_app = "lustre", source = "hex", outer_checksum = "185F61811A8796B93D28768CEB9D7CB67B4CCA8786CB8E5933E4998EE038356A" },
   { name = "plinth", version = "0.11.0", build_tools = ["gleam"], requirements = ["gleam_javascript", "gleam_json", "gleam_stdlib"], otp_app = "plinth", source = "hex", outer_checksum = "D30FDE8FC11EB76538AB498ACFF5399D0AE27993C74D63BE05AFE8CE80C4C839" },
   { name = "remote", version = "0.1.0", build_tools = ["gleam"], requirements = ["gleam_json", "gleam_stdlib"], source = "local", path = "../../../packages/remote" },
-  { name = "remote_client", version = "0.1.0", build_tools = ["gleam"], requirements = ["gleam_fetch", "gleam_http", "gleam_javascript", "gleam_json", "gleam_stdlib", "plinth", "remote"], source = "local", path = "../../../packages/remote_client" },
+  { name = "remote_client", version = "0.1.0", build_tools = ["gleam"], requirements = ["gleam_fetch", "gleam_http", "gleam_javascript", "gleam_json", "gleam_stdlib", "lustre", "plinth", "remote"], source = "local", path = "../../../packages/remote_client" },
   { name = "shared", version = "1.0.0", build_tools = ["gleam"], requirements = ["formal", "gleam_json", "gleam_stdlib", "gleam_time", "listkit", "lustre", "remote", "springs"], source = "local", path = "../shared" },
   { name = "springs", version = "0.1.0", build_tools = ["gleam"], requirements = ["gleam_stdlib"], source = "local", path = "../../../packages/springs" },
+  { name = "timers", version = "0.1.0", build_tools = ["gleam"], requirements = ["gleam_stdlib", "lustre", "plinth"], source = "local", path = "../../../packages/timers" },
 ]
 
 [requirements]
@@ -44,3 +45,4 @@ remote = { path = "../../../packages/remote" }
 remote_client = { path = "../../../packages/remote_client" }
 shared = { path = "../shared" }
 springs = { path = "../../../packages/springs" }
+timers = { path = "../../../packages/timers" }

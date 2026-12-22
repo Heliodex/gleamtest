@@ -77,6 +77,8 @@ pub type Message {
   BoardReturned(Result(Board, RpcError))
   /// A board that the server pushed over the event stream.
   BoardPushed(Board)
+  /// A tick from the client's clock, so that overdue badges follow the date while a page stays open.
+  ClockTicked
   /// A `requestAnimationFrame` tick, carrying its timestamp in milliseconds.
   AnimationFrame(Float)
   /// Pointer pressed on a todo's drag handle, at this clientY.

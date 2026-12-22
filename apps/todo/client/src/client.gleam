@@ -15,7 +15,7 @@ import lustre
 import lustre/effect.{type Effect}
 import page.{
   type Message, type Model, AnimationFrame, BoardPushed, BoardReturned,
-  DragMeasured, Model, NudgeMeasured, PointerMoved, PointerReleased,
+  ClockTicked, DragMeasured, Model, NudgeMeasured, PointerMoved, PointerReleased,
   UserChangedSortOrder, UserChangedStatusFilter, UserNudgedHandle,
   UserPressedHandle, UserSelectedProject, UserSubmittedAddForm,
   UserSubmittedAddProjectForm, UserSubmittedDeleteForm,
@@ -30,6 +30,7 @@ import remote.{type RemoteFunc}
 import rpc_client
 import shared.{type Board, type Todo, MoveTodoRequest}
 import spring
+import timers
 
 pub fn main() {
   let app = lustre.application(init, update, page.view)
@@ -62,8 +63,8 @@ fn initial_model_from_page() -> Model {
 // UPDATE ----------------------------------------------------------------------
 
 fn init(model: Model) -> #(Model, Effect(Message)) {
-  // No window-level listeners to install beyond the event stream: while a drag is active the root element carries pointer handlers (see `page.view`), and the handle press that starts a drag is a Lustre handler too.
-  #(model, listen())
+  // No window-level listeners to install beyond the event stream and the clock: while a drag is active the root element carries pointer handlers (see `page.view`), and the handle press that starts a drag is a Lustre handler too.
+  #(model, effect.batch([listen(), timers.every(60_000, ClockTicked)]))
 }
 
 fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
@@ -75,6 +76,8 @@ fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
 fn handle(model: Model, message: Message) -> #(Model, Effect(Message)) {
   case message {
     UserTypedTitle(text) -> #(Model(..model, draft: text), effect.none())
+
+    ClockTicked -> #(Model(..model, today: shared.today()), effect.none())
 
     BoardPushed(board) -> #(remember(model, board), effect.none())
 

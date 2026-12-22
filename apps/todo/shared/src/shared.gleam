@@ -6,6 +6,7 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import gleam/time/calendar
+import gleam/time/timestamp
 import remote.{
   type Codec, type RemoteFunc, Codec, RemoteFunc, empty_codec, int_field_codec,
   string_field_codec,
@@ -96,6 +97,20 @@ pub fn valid_due_date(value: String) -> Bool {
       }
     _ -> False
   }
+}
+
+/// The current UTC date in `YYYY-MM-DD` form, which the server and the client both compare due dates against.
+pub fn today() -> String {
+  let #(date, _) =
+    timestamp.system_time() |> timestamp.to_calendar(calendar.utc_offset)
+  let pad = fn(value, width) {
+    int.to_string(value) |> string.pad_start(width, "0")
+  }
+  pad(date.year, 4)
+  <> "-"
+  <> pad(calendar.month_to_int(date.month), 2)
+  <> "-"
+  <> pad(date.day, 2)
 }
 
 /// Parse a due-date form field, returning `None` for an empty or invalid value.
