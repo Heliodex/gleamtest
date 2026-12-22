@@ -20,4 +20,13 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
+      # With its packages restored, Gleam does not resolve them again, so Hex is not asked. Only the downloads are kept, and everything is still compiled from scratch.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            apps/*/build/packages
+            apps/todo/*/build/packages
+            packages/*/build/packages
+          key: gleam-packages-${{ hashFiles('**/gleam.toml', '**/manifest.toml') }}
+          restore-keys: gleam-packages-
       - run: ./scripts/test.sh
