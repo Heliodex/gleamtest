@@ -4,3 +4,6 @@ description = "A tiny damped spring for Gleam animations on either target"
 
 [dependencies]
 gleam_stdlib = ">= 1.0.3 and < 2.0.0"
+
+[dev_dependencies]
+gleeunit = ">= 1.11.0 and < 2.0.0"

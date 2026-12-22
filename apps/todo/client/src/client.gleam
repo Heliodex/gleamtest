@@ -67,7 +67,8 @@ fn init(model: Model) -> #(Model, Effect(Message)) {
   #(model, effect.batch([listen(), timers.every(60_000, ClockTicked)]))
 }
 
-fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
+/// Apply 1 message. Public so tests can drive drags, pushes, and replies without a browser.
+pub fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
   let #(model, first) = handle(model, message)
   let #(model, second) = catch_up(model)
   #(model, effect.batch([first, second]))
