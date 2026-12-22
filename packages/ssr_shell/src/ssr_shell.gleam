@@ -170,7 +170,8 @@ pub fn page_shell_with_head(
       ),
       html.script(
         [attribute.type_("module")],
-        "import { main } from \"" <> module <> "\"\n\nmain()",
+        // An unbundled Gleam module exports `main` to be called, and a bundle starts itself and exports nothing.
+        "import * as client from \"" <> module <> "\"\n\nclient.main?.()",
       ),
     ]
   }

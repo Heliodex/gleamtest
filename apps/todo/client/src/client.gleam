@@ -26,7 +26,7 @@ import plinth/browser/document
 import plinth/browser/element
 import plinth/browser/eventsource
 import plinth/browser/message_event
-import remote.{type RemoteFunc}
+import remote.{type RemoteFunc, type RpcError}
 import rpc_client
 import shared.{type Board, type Todo, MoveTodoRequest}
 import spring
@@ -243,8 +243,7 @@ fn handle(model: Model, message: Message) -> #(Model, Effect(Message)) {
     // A refusal carries the shared message, so it reads the same as the client-side check that would have caught it.
     BoardReturned(Error(remote.Refused(message))) -> fail(model, message)
 
-    BoardReturned(Error(error)) ->
-      fail(model, "Error: " <> string.inspect(error))
+    BoardReturned(Error(error)) -> fail(model, describe(error))
   }
 }
 
@@ -267,6 +266,19 @@ fn submit(
       Model(..model, busy: True, error: None),
       send(request),
     )
+  }
+}
+
+// ERRORS ----------------------------------------------------------------------
+
+/// The message shown for a failed call. It is written out here, because `string.inspect` gives renamed constructors in a minified build.
+fn describe(error: RpcError) -> String {
+  case error {
+    remote.NetworkError(cause) -> "Could not reach the server: " <> cause
+    remote.Refused(message) -> message
+    remote.BadStatus(status, _) ->
+      "The server answered with status " <> int.to_string(status) <> "."
+    remote.DecodeError(_) -> "The server's reply could not be read."
   }
 }
 

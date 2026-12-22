@@ -21,3 +21,9 @@ plinth = ">= 0.11.0 and < 1.0.0"
 
 [dev_dependencies]
 gleeunit = ">= 1.11.0 and < 2.0.0"
+lustre_dev_tools = ">= 2.4.0 and < 3.0.0"
+
+# The production bundle, built by apps/todo/prod.sh. The server renders its own HTML, so none is generated.
+[tools.lustre.build]
+minify = true
+no_html = true

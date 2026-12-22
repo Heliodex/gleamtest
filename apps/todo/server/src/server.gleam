@@ -1,3 +1,4 @@
+import envoy
 import formal/form.{type Schema}
 import forms
 import gleam/erlang/process.{type Pid, type Subject}
@@ -17,12 +18,23 @@ import shared
 import ssr_shell
 import todo_store.{type Store}
 
+/// The minified client that `prod.sh` builds.
+const bundle_path = "/client.js"
+
+/// The script that the page loads: the bundle when `CLIENT_BUNDLE` is `1`, and otherwise the unbundled modules that `dev.sh` rebuilds.
+fn client_module() -> String {
+  case envoy.get("CLIENT_BUNDLE") {
+    Ok("1") -> bundle_path
+    _ -> "/client/client.mjs"
+  }
+}
+
 /// The app page shell: the generic `ssr_shell` document with this app's title, stylesheet, client module, model codec, and view.
 fn page_shell(model: page.Model) -> String {
   ssr_shell.page_shell(
     "Gleam Tasks",
     "/styles.css",
-    "/client/client.mjs",
+    client_module(),
     page.model_to_json(model),
     page.view(model),
   )
@@ -152,6 +164,11 @@ fn app_routes(store: Store, today: String) -> List(ssr_shell.Route(body)) {
       forms.delete_project(),
       fn(request) { todo_store.delete_project(store, request.id) },
     ),
+    ssr_shell.route("GET", bundle_path, fn(_, _) {
+      ssr_shell.load_file("../client/dist/client.js", [
+        #("Content-Type", "application/javascript"),
+      ])
+    }),
     ssr_shell.route("GET", "/styles.css", fn(_, _) {
       ssr_shell.load_file("../client/static/styles.css", [
         #("Content-Type", "text/css; charset=utf-8"),

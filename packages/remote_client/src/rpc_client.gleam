@@ -46,13 +46,12 @@ fn send(
   use response <- promise.await(fetch.send(req))
 
   case response {
-    Error(error) -> promise.resolve(Error(NetworkError(string.inspect(error))))
+    Error(error) -> promise.resolve(Error(network_error(error)))
     Ok(response) -> {
       use body <- promise.await(fetch.read_text_body(response))
 
       case body {
-        Error(error) ->
-          promise.resolve(Error(NetworkError(string.inspect(error))))
+        Error(error) -> promise.resolve(Error(network_error(error)))
         Ok(body) ->
           case body.status {
             200 ->
@@ -71,4 +70,13 @@ fn send(
       }
     }
   }
+}
+
+/// The cause is written out here, because `string.inspect` gives renamed constructors in a minified build.
+fn network_error(error: fetch.FetchError) -> RpcError {
+  NetworkError(case error {
+    fetch.NetworkError(cause) -> cause
+    fetch.UnableToReadBody -> "the reply could not be read"
+    fetch.InvalidJsonBody -> "the reply was not JSON"
+  })
 }

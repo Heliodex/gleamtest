@@ -16,6 +16,14 @@ Gleam Tasks is a project-based task board built with Gleam, Lustre, Mist, and SQ
 
 The script builds the client, starts the server at http://localhost:4000, and then watches **apps/todo/client/src**, **apps/todo/shared/src**, and **apps/todo/server/src**. Client changes rebuild the browser code, and shared and server changes restart the server. The browser should be refreshed after a rebuild.
 
+## Production build
+
+```bash
+./apps/todo/prod.sh
+```
+
+This builds a minified bundle of the client with `lustre_dev_tools`, then starts the server with `CLIENT_BUNDLE=1` so that the page loads it. The first build downloads Bun into **apps/todo/client/.lustre**. The development script serves the unbundled modules, as before.
+
 ## Layout
 
 Apps live under **apps/**, with 1 directory per package inside each app. The main app is **apps/todo/**. Smaller example apps built to probe the stack against the wt examples live alongside it: **apps/hello/**, **apps/notes/**, **apps/ticker/**, **apps/shelf/**, and **apps/pantry/**, each with its own README.
