@@ -1,10 +1,14 @@
+import gleam/dynamic/decode
 import gleam/http
 import gleam/http/request.{type Request}
 import gleam/http/response.{type Response}
+import gleam/json
 import gleam/list
 import gleam/result
+import gleam/string
 import gleeunit
 import gleeunit/should
+import lustre/element
 import mist.{type ResponseData}
 import ssr_shell
 
@@ -144,4 +148,22 @@ pub fn a_plain_route_gets_the_body_unread_test() {
   ssr_shell.respond(routes, request_to(http.Post, "/raw/9"), [], not_found)
   |> ssr_shell.body_text
   |> should.equal("9")
+}
+
+pub fn page_shell_keeps_model_text_inside_its_script_test() {
+  let hostile = "</script><script>alert(1)</script><!--"
+  let page =
+    ssr_shell.page_shell(
+      "t",
+      "",
+      "/client.mjs",
+      json.string(hostile),
+      element.none(),
+    )
+  let assert Ok(#(_, rest)) =
+    string.split_once(page, "type=\"application/json\">")
+  let assert Ok(#(model, _)) = string.split_once(rest, "</script>")
+
+  string.contains(model, "<") |> should.be_false
+  json.parse(model, decode.string) |> should.equal(Ok(hostile))
 }

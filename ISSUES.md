@@ -211,3 +211,10 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 - **Evidence:** Building **apps/shelf** required matching `string.split(req.path, "/")` segment lists by hand for routes such as `/links/{id}` and `/go/{id}`, unwrapping `req.query` before `uri.parse_query`, and hand-rolling 302 responses because `ssr_shell.handle_form` can only answer 200 with a page or 500 with a message, never redirect-after-post. The redirect case is now covered by `ssr_shell.redirect`, used by shelf for create, delete, and outbound clicks. Building **apps/pantry** additionally needed fragment-versus-page negotiation on the `HX-Request` header, which `handle_form` could not express because its action sees only fields; `ssr_shell.handle_form_with_request` now passes the original request to the action for that case. Manual segment routing remains in both apps.
 - **Impact:** Every app with nested routes re-derives segment matching and id parsing, and post/redirect/get flows must read and parse the body manually instead of using the form handler.
 - **Suggested fix:** The shell package should gain a small route matcher with named segments and a form handler variant that answers with a redirect location.
+
+## 31. Raw script content allows stored cross-site scripting
+
+- **Status:** fixed in this repository
+- **Evidence:** `html.script` in Lustre emits its content unescaped, and `json.to_string` leaves `<` as written, so model text containing `</script>` closed the hydration script and the text after it was run by the browser. `ssr_shell` now writes every `<` in the model JSON as `\u003c`. A test in **packages/ssr_shell** covers a hostile string.
+- **Impact:** A saved task title could run a script in the browser of everyone who loaded the page.
+- **Suggested fix:** The `html.script` documentation should warn that untrusted data must be escaped, or a helper for embedding JSON should be provided.

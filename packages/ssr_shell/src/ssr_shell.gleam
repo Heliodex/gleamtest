@@ -166,7 +166,7 @@ pub fn page_shell_with_head(
       html.script([], "document.documentElement.classList.add(\"js\")"),
       html.script(
         [attribute.type_("application/json"), attribute.id("model")],
-        json.to_string(model_json),
+        script_json(model_json),
       ),
       html.script(
         [attribute.type_("module")],
@@ -188,6 +188,11 @@ pub fn page_shell_with_head(
     ])
 
   element.to_document_string(document)
+}
+
+/// JSON that is safe inside a `<script>` element, whose content is not HTML-escaped. Every `<` is written as `\u003c`, so no string can close the element, and parsing gives back the same value.
+fn script_json(value: Json) -> String {
+  value |> json.to_string |> string.replace("<", "\\u003c")
 }
 
 /// Serve a JavaScript module file from `base_dir`: the requested `.mjs` path is appended to the directory, and paths with a parent-directory segment are rejected, so the directory cannot be escaped.
