@@ -1,3 +1,5 @@
+import formal/form.{type Schema}
+import forms
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/http/request.{type Request}
 import gleam/http/response
@@ -74,6 +76,25 @@ fn handle_todo_form(
   })
 }
 
+/// A form route, which reads its fields with the schema that the client also runs, then saves the request.
+fn post(
+  store: Store,
+  today: String,
+  path: String,
+  schema: Schema(request),
+  save: fn(request) -> todo_store.BoardResult,
+) -> ssr_shell.Route(body) {
+  ssr_shell.form_route("POST", path, fn(req, _, fields) {
+    handle_todo_form(store, req, fields, today, fn(fields) {
+      use request <- result.try(result.map_error(
+        forms.read(schema, fields),
+        Rejected,
+      ))
+      form_store(save(request))
+    })
+  })
+}
+
 fn app_routes(store: Store, today: String) -> List(ssr_shell.Route(body)) {
   [
     ssr_shell.route("GET", "/", fn(_, _) {
@@ -92,82 +113,45 @@ fn app_routes(store: Store, today: String) -> List(ssr_shell.Route(body)) {
           )
       }
     }),
-    ssr_shell.form_route("POST", page.add_todo_path, fn(req, _, fields) {
-      handle_todo_form(store, req, fields, today, fn(fields) {
-        use valid <- result.try(result.map_error(
-          shared.validate_add_todo(page.add_todo_request_from_fields(fields)),
-          Rejected,
-        ))
-        form_store(todo_store.add_todo(
-          store,
-          valid.title,
-          valid.project_id,
-          valid.priority,
-          valid.due,
-          valid.notes,
-        ))
-      })
+    post(store, today, page.add_todo_path, forms.add_todo(), fn(request) {
+      todo_store.add_todo(
+        store,
+        request.title,
+        request.project_id,
+        request.priority,
+        request.due,
+        request.notes,
+      )
     }),
-    ssr_shell.form_route("POST", page.edit_todo_path, fn(req, _, fields) {
-      handle_todo_form(store, req, fields, today, fn(fields) {
-        use valid <- result.try(result.map_error(
-          shared.validate_edit_todo(page.edit_todo_request_from_fields(fields)),
-          Rejected,
-        ))
-        form_store(todo_store.edit_todo(
-          store,
-          valid.id,
-          valid.title,
-          valid.notes,
-          valid.priority,
-          valid.due,
-        ))
-      })
+    post(store, today, page.edit_todo_path, forms.edit_todo(), fn(request) {
+      todo_store.edit_todo(
+        store,
+        request.id,
+        request.title,
+        request.notes,
+        request.priority,
+        request.due,
+      )
     }),
-    ssr_shell.form_route("POST", page.toggle_todo_path, fn(req, _, fields) {
-      handle_todo_form(store, req, fields, today, fn(fields) {
-        form_store(todo_store.toggle_todo(
-          store,
-          page.field_int(fields, page.id_field, -1),
-        ))
-      })
+    post(store, today, page.toggle_todo_path, forms.toggle_todo(), fn(request) {
+      todo_store.toggle_todo(store, request.id)
     }),
-    ssr_shell.form_route("POST", page.delete_todo_path, fn(req, _, fields) {
-      handle_todo_form(store, req, fields, today, fn(fields) {
-        form_store(todo_store.delete_todo(
-          store,
-          page.field_int(fields, page.id_field, -1),
-        ))
-      })
+    post(store, today, page.delete_todo_path, forms.delete_todo(), fn(request) {
+      todo_store.delete_todo(store, request.id)
     }),
-    ssr_shell.form_route("POST", page.move_todo_path, fn(req, _, fields) {
-      handle_todo_form(store, req, fields, today, fn(fields) {
-        form_store(todo_store.move_todo(
-          store,
-          page.field_int(fields, page.id_field, -1),
-          page.field_int(fields, page.index_field, 0),
-        ))
-      })
+    post(store, today, page.move_todo_path, forms.move_todo(), fn(request) {
+      todo_store.move_todo(store, request.id, request.index)
     }),
-    ssr_shell.form_route("POST", page.add_project_path, fn(req, _, fields) {
-      handle_todo_form(store, req, fields, today, fn(fields) {
-        use valid <- result.try(result.map_error(
-          shared.validate_add_project(page.add_project_request_from_fields(
-            fields,
-          )),
-          Rejected,
-        ))
-        form_store(todo_store.add_project(store, valid.name))
-      })
+    post(store, today, page.add_project_path, forms.add_project(), fn(request) {
+      todo_store.add_project(store, request.name)
     }),
-    ssr_shell.form_route("POST", page.delete_project_path, fn(req, _, fields) {
-      handle_todo_form(store, req, fields, today, fn(fields) {
-        form_store(todo_store.delete_project(
-          store,
-          page.delete_project_request_from_fields(fields).id,
-        ))
-      })
-    }),
+    post(
+      store,
+      today,
+      page.delete_project_path,
+      forms.delete_project(),
+      fn(request) { todo_store.delete_project(store, request.id) },
+    ),
     ssr_shell.route("GET", "/styles.css", fn(_, _) {
       ssr_shell.load_file("../client/static/styles.css", [
         #("Content-Type", "text/css; charset=utf-8"),

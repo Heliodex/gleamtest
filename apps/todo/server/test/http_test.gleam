@@ -1,3 +1,4 @@
+import forms
 import gleam/http
 import gleam/http/request.{type Request}
 import gleam/string
@@ -25,11 +26,11 @@ fn from_fragment_client(req: Request(String)) -> Request(String) {
 
 fn add_fields(title: String) -> List(#(String, String)) {
   [
-    #(page.title_field, title),
-    #(page.project_id_field, "1"),
-    #(page.priority_field, "medium"),
-    #(page.due_field, ""),
-    #(page.notes_field, ""),
+    #(forms.title_field, title),
+    #(forms.project_id_field, "1"),
+    #(forms.priority_field, "medium"),
+    #(forms.due_field, ""),
+    #(forms.notes_field, ""),
   ]
 }
 
@@ -90,11 +91,11 @@ pub fn native_add_with_a_date_that_does_not_exist_is_refused_test() {
   let before = todo_store.snapshot(store)
   let response =
     server.respond(store, "2026-01-01", post(page.add_todo_path), [
-      #(page.title_field, "Pay rent"),
-      #(page.project_id_field, "1"),
-      #(page.priority_field, "medium"),
-      #(page.due_field, "2027-02-29"),
-      #(page.notes_field, ""),
+      #(forms.title_field, "Pay rent"),
+      #(forms.project_id_field, "1"),
+      #(forms.priority_field, "medium"),
+      #(forms.due_field, "2027-02-29"),
+      #(forms.notes_field, ""),
     ])
   response.status |> should.equal(422)
   ssr_shell.body_text(response)
@@ -107,7 +108,7 @@ pub fn native_project_add_with_a_blank_name_is_refused_test() {
   let store = todo_store.start_at(":memory:")
   let response =
     server.respond(store, "2026-01-01", post(page.add_project_path), [
-      #(page.name_field, "  "),
+      #(forms.name_field, "  "),
     ])
   response.status |> should.equal(422)
   ssr_shell.body_text(response)
@@ -134,7 +135,7 @@ pub fn toggle_answers_with_the_page_test() {
   let store = todo_store.start_at(":memory:")
   let response =
     server.respond(store, "2026-01-01", post(page.toggle_todo_path), [
-      #(page.id_field, "1"),
+      #(forms.id_field, "1"),
     ])
   response.status |> should.equal(200)
 }

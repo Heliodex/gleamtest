@@ -2,6 +2,7 @@ name = "server"
 version = "1.0.0"
 
 [dependencies]
+formal = ">= 3.0.2 and < 4.0.0"
 shared = { path = "../shared" }
 remote_server = { path = "../../../packages/remote_server" }
 sqlite_actor = { path = "../../../packages/sqlite_actor" }

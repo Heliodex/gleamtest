@@ -1,3 +1,4 @@
+import forms
 import gleam/float
 import gleam/json
 import gleam/list
@@ -300,52 +301,62 @@ pub fn move_todo_request_round_trip_test() {
   |> should.equal(Ok(req))
 }
 
-pub fn field_helpers_test() {
-  page.field_int([#("id", "41")], "id", 0) |> should.equal(41)
-  page.field_int([#("id", "banana")], "id", 7) |> should.equal(7)
-  page.field_int([], "id", 7) |> should.equal(7)
-  page.field_string([#("title", "Buy milk")], "title")
-  |> should.equal("Buy milk")
-  page.field_string([], "title") |> should.equal("")
-  page.field_priority([#("priority", "high")], "priority")
-  |> should.equal(High)
-  page.field_priority([#("priority", "urgent")], "priority")
-  |> should.equal(Medium)
-  page.field_due([#("due", "2027-02-29")], "due")
-  |> should.equal(Some("2027-02-29"))
-  page.field_due([#("due", "  ")], "due") |> should.equal(None)
-  page.field_due([#("due", "2028-02-29")], "due")
-  |> should.equal(Some("2028-02-29"))
-
-  page.add_todo_request_from_fields([
-    #("title", "Report"),
+pub fn form_schemas_build_requests_test() {
+  forms.read(forms.add_todo(), [
+    #("title", "  Report "),
     #("project_id", "2"),
     #("priority", "high"),
     #("due", "2028-02-29"),
-    #("notes", "figures"),
+    #("notes", " figures "),
   ])
-  |> should.equal(shared.AddTodoRequest(
-    title: "Report",
-    project_id: 2,
-    priority: High,
-    due: Some("2028-02-29"),
-    notes: "figures",
-  ))
+  |> should.equal(
+    Ok(shared.AddTodoRequest(
+      title: "Report",
+      project_id: 2,
+      priority: High,
+      due: Some("2028-02-29"),
+      notes: "figures",
+    )),
+  )
 
-  page.edit_todo_request_from_fields([
+  forms.read(forms.edit_todo(), [
     #("id", "9"),
     #("title", "Report v2"),
     #("notes", ""),
-    #("priority", "low"),
-    #("due", ""),
+    #("priority", "urgent"),
+    #("due", "  "),
   ])
-  |> should.equal(shared.EditTodoRequest(
-    id: 9,
-    title: "Report v2",
-    notes: "",
-    priority: Low,
-    due: None,
-  ))
+  |> should.equal(
+    Ok(shared.EditTodoRequest(
+      id: 9,
+      title: "Report v2",
+      notes: "",
+      priority: Medium,
+      due: None,
+    )),
+  )
+}
+
+pub fn form_schemas_refuse_with_the_first_message_test() {
+  forms.read(forms.add_todo(), [
+    #("title", " "),
+    #("project_id", "1"),
+    #("due", "2027-02-29"),
+  ])
+  |> should.equal(Error(shared.empty_title_message))
+
+  forms.read(forms.add_todo(), [
+    #("title", "Report"),
+    #("project_id", "1"),
+    #("due", "2027-02-29"),
+  ])
+  |> should.equal(Error(shared.invalid_due_message))
+
+  forms.read(forms.add_project(), [])
+  |> should.equal(Error(shared.empty_project_name_message))
+
+  forms.read(forms.toggle_todo(), [#("id", "banana")])
+  |> should.be_error
 }
 
 // The shared rules refuse a blank title or name, and hand back the trimmed value otherwise, so the client, RPC handler, and form path all agree.

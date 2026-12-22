@@ -11,6 +11,7 @@ gleam_time = ">= 1.11.0 and < 1.12.0"
 remote = { path = "../../../packages/remote" }
 springs = { path = "../../../packages/springs" }
 listkit = { path = "../../../packages/listkit" }
+formal = ">= 3.0.2 and < 4.0.0"
 
 [dev_dependencies]
 gleeunit = ">= 1.11.0 and < 2.0.0"
