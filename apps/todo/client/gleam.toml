@@ -3,6 +3,7 @@ version = "1.0.0"
 target = "javascript"
 
 [dependencies]
+formal = ">= 3.0.2 and < 4.0.0"
 shared = { path = "../shared" }
 remote = { path = "../../../packages/remote" }
 remote_client = { path = "../../../packages/remote_client" }

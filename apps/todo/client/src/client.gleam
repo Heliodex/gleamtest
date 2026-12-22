@@ -1,3 +1,5 @@
+import formal/form.{type Schema}
+import forms
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/int
@@ -81,80 +83,27 @@ fn handle(model: Model, message: Message) -> #(Model, Effect(Message)) {
 
     BoardPushed(board) -> #(remember(model, board), effect.none())
 
-    UserSubmittedAddForm(fields) ->
-      case model.busy {
-        True -> #(model, effect.none())
-        False -> {
-          let submitted = page.add_todo_request_from_fields(fields)
-          // A blank title field falls back to the draft typed into the page's title input, so the shared rule sees the title that would be saved.
-          let request = case string.trim(submitted.title) {
-            "" -> shared.AddTodoRequest(..submitted, title: model.draft)
-            _ -> submitted
-          }
-          case shared.validate_add_todo(request) {
-            Error(message) -> #(
-              Model(..model, error: Some(message)),
-              effect.none(),
-            )
-            Ok(valid) -> #(
-              Model(..model, busy: True, error: None),
-              call_add(
-                shared.AddTodoRequest(..valid, notes: string.trim(valid.notes)),
-              ),
-            )
-          }
-        }
+    UserSubmittedAddForm(fields) -> {
+      // A blank title field falls back to the draft typed into the page's title input, so the schema sees the title that would be saved.
+      let title =
+        list.key_find(fields, forms.title_field)
+        |> result.unwrap("")
+        |> string.trim
+      let fields = case title {
+        "" -> list.key_set(fields, forms.title_field, model.draft)
+        _ -> fields
       }
+      submit(model, forms.add_todo(), fields, call_add)
+    }
 
     UserSubmittedEditForm(fields) ->
-      case model.busy {
-        True -> #(model, effect.none())
-        False -> {
-          case
-            shared.validate_edit_todo(page.edit_todo_request_from_fields(fields))
-          {
-            Error(message) -> #(
-              Model(..model, error: Some(message)),
-              effect.none(),
-            )
-            Ok(valid) -> #(
-              Model(..model, busy: True, error: None),
-              call_edit(
-                shared.EditTodoRequest(..valid, notes: string.trim(valid.notes)),
-              ),
-            )
-          }
-        }
-      }
+      submit(model, forms.edit_todo(), fields, call_edit)
 
     UserSubmittedAddProjectForm(fields) ->
-      case model.busy {
-        True -> #(model, effect.none())
-        False ->
-          case
-            shared.validate_add_project(page.add_project_request_from_fields(
-              fields,
-            ))
-          {
-            Error(message) -> #(
-              Model(..model, error: Some(message)),
-              effect.none(),
-            )
-            Ok(valid) -> #(
-              Model(..model, busy: True, error: None),
-              call_add_project(valid),
-            )
-          }
-      }
+      submit(model, forms.add_project(), fields, call_add_project)
 
     UserSubmittedDeleteProjectForm(fields) ->
-      case model.busy {
-        True -> #(model, effect.none())
-        False -> #(
-          Model(..model, busy: True, error: None),
-          call_delete_project(page.delete_project_request_from_fields(fields)),
-        )
-      }
+      submit(model, forms.delete_project(), fields, call_delete_project)
 
     UserSelectedProject(selected) -> #(
       Model(..model, selected_project: selected),
@@ -174,34 +123,19 @@ fn handle(model: Model, message: Message) -> #(Model, Effect(Message)) {
     )
 
     UserSubmittedToggleForm(fields) ->
-      case model.busy {
-        True -> #(model, effect.none())
-        False -> #(
-          Model(..model, busy: True, error: None),
-          call_toggle(page.field_int(fields, page.id_field, -1)),
-        )
-      }
+      submit(model, forms.toggle_todo(), fields, fn(request) {
+        call_toggle(request.id)
+      })
 
     UserSubmittedDeleteForm(fields) ->
-      case model.busy {
-        True -> #(model, effect.none())
-        False -> #(
-          Model(..model, busy: True, error: None),
-          call_delete(page.field_int(fields, page.id_field, -1)),
-        )
-      }
+      submit(model, forms.delete_todo(), fields, fn(request) {
+        call_delete(request.id)
+      })
 
     UserSubmittedMoveForm(fields) ->
-      case model.busy {
-        True -> #(model, effect.none())
-        False -> {
-          let request = page.move_todo_request_from_fields(fields)
-          #(
-            Model(..model, busy: True, error: None),
-            call_move(request.id, request.index),
-          )
-        }
-      }
+      submit(model, forms.move_todo(), fields, fn(request) {
+        call_move(request.id, request.index)
+      })
 
     BoardReturned(Ok(board)) -> {
       let model =
@@ -299,6 +233,28 @@ fn handle(model: Model, message: Message) -> #(Model, Effect(Message)) {
 
     BoardReturned(Error(error)) ->
       fail(model, "Error: " <> string.inspect(error))
+  }
+}
+
+// FORMS -----------------------------------------------------------------------
+
+/// Read a submitted form with its schema and send the request, unless one is already in flight. A refused form shows its message.
+fn submit(
+  model: Model,
+  schema: Schema(request),
+  fields: List(#(String, String)),
+  send: fn(request) -> Effect(Message),
+) -> #(Model, Effect(Message)) {
+  case model.busy, forms.read(schema, fields) {
+    True, _ -> #(model, effect.none())
+    False, Error(message) -> #(
+      Model(..model, error: Some(message)),
+      effect.none(),
+    )
+    False, Ok(request) -> #(
+      Model(..model, busy: True, error: None),
+      send(request),
+    )
   }
 }
 

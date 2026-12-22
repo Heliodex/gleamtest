@@ -1,5 +1,6 @@
 //// The universal half of the page: model, messages and view. This module is rendered by the server (Erlang) into the initial HTML and hydrated by the client (JavaScript), so it must stay free of target-specific code – the update loop's effects live in the client.
 
+import forms
 import gleam/dict
 import gleam/dynamic/decode.{type Decoder}
 import gleam/float
@@ -18,9 +19,7 @@ import lustre/element/keyed
 import lustre/event
 import remote.{type RpcError}
 import shared.{
-  type AddProjectRequest, type AddTodoRequest, type Board,
-  type DeleteProjectRequest, type EditTodoRequest, type MoveTodoRequest,
-  type Priority, type Project, type Todo, High, Low, Medium,
+  type Board, type Priority, type Project, type Todo, High, Low, Medium,
 }
 
 /// Which tasks are shown by completion state.
@@ -122,24 +121,6 @@ pub fn model_with_board(board: Board, today: String) -> Model {
   )
 }
 
-/// Form field names, used by the view's inputs, the parsers below, and the server and client handlers that read raw fields, so a rename is made once and cannot drift between the two paths.
-pub const title_field = "title"
-
-pub const notes_field = "notes"
-
-pub const priority_field = "priority"
-
-pub const due_field = "due"
-
-pub const project_id_field = "project_id"
-
-pub const name_field = "name"
-
-pub const id_field = "id"
-
-pub const index_field = "index"
-
-/// Form action paths, used by the view's forms and the server's routes, so a rename is made once and cannot drift into a 404.
 /// The path of the server-sent event stream that pushes boards to the client.
 pub const events_path = "/events"
 
@@ -156,96 +137,6 @@ pub const move_todo_path = "/todos/move"
 pub const add_project_path = "/projects/add"
 
 pub const delete_project_path = "/projects/delete"
-
-/// Read an integer field out of submitted form data, falling back when it's missing or not an integer – form data is untrusted input on both paths.
-pub fn field_int(
-  fields: List(#(String, String)),
-  name: String,
-  fallback: Int,
-) -> Int {
-  case list.key_find(fields, name) {
-    Ok(value) ->
-      case int.parse(value) {
-        Ok(parsed) -> parsed
-        Error(_) -> fallback
-      }
-    Error(_) -> fallback
-  }
-}
-
-/// Read a string field out of submitted form data, falling back to `""`.
-pub fn field_string(fields: List(#(String, String)), name: String) -> String {
-  list.key_find(fields, name) |> result.unwrap("")
-}
-
-/// Read a priority field out of submitted form data, falling back to `Medium`.
-pub fn field_priority(
-  fields: List(#(String, String)),
-  name: String,
-) -> Priority {
-  shared.priority_or_medium(field_string(fields, name))
-}
-
-/// Read a due-date field out of submitted form data, returning `None` for an empty value. Any other value is kept as written, so the shared validation can refuse one that is not a real date rather than dropping it.
-pub fn field_due(
-  fields: List(#(String, String)),
-  name: String,
-) -> Option(String) {
-  case string.trim(field_string(fields, name)) {
-    "" -> None
-    value -> Some(value)
-  }
-}
-
-/// Build an add-task request from submitted form fields, so the JavaScript and no-JavaScript paths name each field once.
-pub fn add_todo_request_from_fields(
-  fields: List(#(String, String)),
-) -> AddTodoRequest {
-  shared.AddTodoRequest(
-    title: field_string(fields, title_field),
-    project_id: field_int(fields, project_id_field, -1),
-    priority: field_priority(fields, priority_field),
-    due: field_due(fields, due_field),
-    notes: field_string(fields, notes_field),
-  )
-}
-
-/// Build an edit-task request from submitted form fields, so the JavaScript and no-JavaScript paths name each field once.
-pub fn edit_todo_request_from_fields(
-  fields: List(#(String, String)),
-) -> EditTodoRequest {
-  shared.EditTodoRequest(
-    id: field_int(fields, id_field, -1),
-    title: field_string(fields, title_field),
-    notes: field_string(fields, notes_field),
-    priority: field_priority(fields, priority_field),
-    due: field_due(fields, due_field),
-  )
-}
-
-/// Build an add-project request from submitted form fields.
-pub fn add_project_request_from_fields(
-  fields: List(#(String, String)),
-) -> AddProjectRequest {
-  shared.AddProjectRequest(name: field_string(fields, name_field))
-}
-
-/// Build a delete-project request from submitted form fields.
-pub fn delete_project_request_from_fields(
-  fields: List(#(String, String)),
-) -> DeleteProjectRequest {
-  shared.DeleteProjectRequest(id: field_int(fields, id_field, -1))
-}
-
-/// Build a move-task request from submitted form fields. The target index arrives as the clicked submit button's value on both paths: posted natively without JavaScript, and supplied by `FormData`'s submitter with it.
-pub fn move_todo_request_from_fields(
-  fields: List(#(String, String)),
-) -> MoveTodoRequest {
-  shared.MoveTodoRequest(
-    id: field_int(fields, id_field, -1),
-    index: field_int(fields, index_field, 0),
-  )
-}
 
 pub fn view(model: Model) -> Element(Message) {
   // `is-dragging` is derived from the model rather than toggled on the document element: the drag state already lives here, so the class can never disagree with it. The root also carries the drag's pointer handlers, but only while a drag is active – attached then, they see every move that bubbles up from the list; unattached, ordinary pointer movement dispatches nothing.
@@ -285,7 +176,7 @@ pub fn view(model: Model) -> Element(Message) {
         html.div([attribute.class("add-form__row")], [
           html.input([
             attribute.type_("text"),
-            attribute.name(title_field),
+            attribute.name(forms.title_field),
             attribute.placeholder("What needs doing?"),
             attribute.value(model.draft),
             event.on_input(UserTypedTitle),
@@ -299,26 +190,29 @@ pub fn view(model: Model) -> Element(Message) {
           html.label([], [
             html.text("Project "),
             html.select(
-              [attribute.name(project_id_field)],
+              [attribute.name(forms.project_id_field)],
               project_options(model),
             ),
           ]),
           html.label([], [
             html.text("Priority "),
             html.select(
-              [attribute.name(priority_field)],
+              [attribute.name(forms.priority_field)],
               priority_options(Medium),
             ),
           ]),
           html.label([], [
             html.text("Due "),
-            html.input([attribute.type_("date"), attribute.name(due_field)]),
+            html.input([
+              attribute.type_("date"),
+              attribute.name(forms.due_field),
+            ]),
           ]),
           html.label([], [
             html.text("Notes "),
             html.input([
               attribute.type_("text"),
-              attribute.name(notes_field),
+              attribute.name(forms.notes_field),
               attribute.placeholder("Notes (optional)"),
             ]),
           ]),
@@ -505,7 +399,7 @@ fn view_projects(model: Model) -> Element(Message) {
         [
           html.input([
             attribute.type_("hidden"),
-            attribute.name(id_field),
+            attribute.name(forms.id_field),
             attribute.value(int.to_string(id)),
           ]),
           html.button(
@@ -534,7 +428,7 @@ fn view_projects(model: Model) -> Element(Message) {
       [
         html.input([
           attribute.type_("text"),
-          attribute.name(name_field),
+          attribute.name(forms.name_field),
           attribute.placeholder("New project name"),
           attribute.aria_label("New project name"),
         ]),
@@ -836,7 +730,7 @@ fn view_move_buttons(
     html.button(
       [
         attribute.type_("submit"),
-        attribute.name(index_field),
+        attribute.name(forms.index_field),
         attribute.value(int.to_string(target)),
         attribute.aria_label(label <> " “" <> task.title <> "”"),
         attribute.disabled(busy || !enabled),
@@ -855,7 +749,7 @@ fn view_move_buttons(
     [
       html.input([
         attribute.type_("hidden"),
-        attribute.name(id_field),
+        attribute.name(forms.id_field),
         attribute.value(int.to_string(task.id)),
       ]),
       button("Move up", "▲", index - 1, option.is_some(position) && index > 0),
@@ -899,19 +793,19 @@ fn view_edit_form(busy: Bool, task: Todo) -> Element(Message) {
       [
         html.input([
           attribute.type_("hidden"),
-          attribute.name(id_field),
+          attribute.name(forms.id_field),
           attribute.value(int.to_string(task.id)),
         ]),
         html.input([
           attribute.type_("text"),
-          attribute.name(title_field),
+          attribute.name(forms.title_field),
           attribute.value(task.title),
           attribute.aria_label("Title for “" <> task.title <> "”"),
           attribute.disabled(busy),
         ]),
         html.textarea(
           [
-            attribute.name(notes_field),
+            attribute.name(forms.notes_field),
             attribute.rows(3),
             attribute.placeholder("Notes (optional)"),
             attribute.disabled(busy),
@@ -921,7 +815,7 @@ fn view_edit_form(busy: Bool, task: Todo) -> Element(Message) {
         html.label([], [
           html.text("Priority "),
           html.select(
-            [attribute.name(priority_field), attribute.disabled(busy)],
+            [attribute.name(forms.priority_field), attribute.disabled(busy)],
             priority_options(task.priority),
           ),
         ]),
@@ -929,7 +823,7 @@ fn view_edit_form(busy: Bool, task: Todo) -> Element(Message) {
           html.text("Due "),
           html.input([
             attribute.type_("date"),
-            attribute.name(due_field),
+            attribute.name(forms.due_field),
             attribute.value(option.unwrap(task.due, "")),
             attribute.disabled(busy),
           ]),
@@ -1013,7 +907,7 @@ fn view_todo(
         [
           html.input([
             attribute.type_("hidden"),
-            attribute.name(id_field),
+            attribute.name(forms.id_field),
             attribute.value(int.to_string(task.id)),
           ]),
           html.button([attribute.type_("submit"), attribute.disabled(busy)], [
@@ -1030,7 +924,7 @@ fn view_todo(
         [
           html.input([
             attribute.type_("hidden"),
-            attribute.name(id_field),
+            attribute.name(forms.id_field),
             attribute.value(int.to_string(task.id)),
           ]),
           html.button(
