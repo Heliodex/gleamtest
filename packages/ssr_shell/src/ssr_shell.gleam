@@ -1,9 +1,10 @@
 //// The server-rendered shell shared by Gleam apps: a full HTML page with the view rendered into `#app`, the model as JSON for hydration, and the module script that starts the client. Also provides static file serving and the no-JavaScript form handler, so an app supplies only its view, its model codec, and its routes.
 
 import gleam/bit_array
+import gleam/bool
 import gleam/bytes_tree
 import gleam/erlang/process
-import gleam/http.{Post}
+import gleam/http.{Get, Head, Options, Post}
 import gleam/http/request.{type Request}
 import gleam/http/response.{type Response, Response as HttpResponse}
 import gleam/int
@@ -322,13 +323,41 @@ pub fn fill_path(pattern: String, params: List(#(String, String))) -> String {
   |> string.join("/")
 }
 
-/// Answer `req` from the first route whose method and pattern match, or from `fallback` when none does, so RPC dispatch and static serving can run after the app routes. Form fields come from `fields`. This is the HTTP-level core: it reads no socket, so tests can drive the routes, handlers, and form outcomes with `gleam test`.
+// SAME ORIGIN -----------------------------------------------------------------
+
+/// Whether a request may change state: a read, a request that a browser made from this app's own pages or address bar, or one from something that is not a browser, such as `curl`. `Sec-Fetch-Site` is used when the browser sends it, and otherwise `Origin` is compared with `Host`. Another port on the same host counts as another origin.
+pub fn same_origin(req: Request(body)) -> Bool {
+  case req.method {
+    Get | Head | Options -> True
+    _ ->
+      case
+        request.get_header(req, "sec-fetch-site"),
+        request.get_header(req, "origin")
+      {
+        Ok(site), _ -> site == "same-origin" || site == "none"
+        Error(_), Ok(origin) ->
+          case string.split_once(origin, "://") {
+            Ok(#(_, authority)) ->
+              request.get_header(req, "host") == Ok(authority)
+            Error(_) -> False
+          }
+        Error(_), Error(_) -> True
+      }
+  }
+}
+
+fn refuse_cross_origin() -> Response(ResponseData) {
+  string_response(403, "Cross-origin request refused", [])
+}
+
+/// Answer `req` from the first route whose method and pattern match, or from `fallback` when none does, so RPC dispatch and static serving can run after the app routes. A request that `same_origin` refuses is answered with status 403, and reaches neither. Form fields come from `fields`. This is the HTTP-level core: it reads no socket, so tests can drive the routes, handlers, and form outcomes with `gleam test`.
 pub fn respond(
   routes: List(Route(body)),
   req: Request(body),
   fields: List(#(String, String)),
   fallback: fn(Request(body)) -> Response(ResponseData),
 ) -> Response(ResponseData) {
+  use <- bool.lazy_guard(!same_origin(req), refuse_cross_origin)
   case find_route(routes, req) {
     Ok(#(Plain(handler), params)) -> handler(req, params)
     Ok(#(Form(handler), params)) -> handler(req, params, fields)
@@ -342,6 +371,7 @@ pub fn dispatch(
   req: Request(Connection),
   fallback: fn(Request(Connection)) -> Response(ResponseData),
 ) -> Response(ResponseData) {
+  use <- bool.lazy_guard(!same_origin(req), refuse_cross_origin)
   case find_route(routes, req) {
     Error(_) -> fallback(req)
     Ok(#(Plain(handler), params)) -> handler(req, params)

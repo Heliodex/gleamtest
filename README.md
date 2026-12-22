@@ -55,6 +55,7 @@ The shared tests cover the codecs, the model round trip, the rendered view, the 
 
 ## Notes
 
+- Requests that could change state are refused with status 403 when a browser made them from another origin (`ssr_shell.same_origin`).
 - Every mutation returns the whole board, so the client replaces its model instead of reconciling deltas.
 - Changes are pushed to every open page as server-sent events from **/events**. Each board carries a revision, so an older board never replaces a newer one.
 - Dragging is available for a single selected project in manual order with no search term or status filter applied. Up and down buttons are shown otherwise, and the same buttons are the no-JavaScript path.

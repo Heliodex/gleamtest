@@ -167,3 +167,44 @@ pub fn page_shell_keeps_model_text_inside_its_script_test() {
   string.contains(model, "<") |> should.be_false
   json.parse(model, decode.string) |> should.equal(Ok(hostile))
 }
+
+fn posted_with(headers: List(#(String, String))) -> Int {
+  let req =
+    list.fold(headers, request_to(http.Post, "/anything"), fn(req, header) {
+      request.set_header(req, header.0, header.1)
+    })
+  ssr_shell.respond([], req, [], not_found).status
+}
+
+pub fn another_origin_cannot_write_test() {
+  posted_with([#("sec-fetch-site", "cross-site")]) |> should.equal(403)
+  posted_with([#("sec-fetch-site", "same-site")]) |> should.equal(403)
+  posted_with([#("origin", "http://evil.test"), #("host", "localhost:4000")])
+  |> should.equal(403)
+  posted_with([
+    #("origin", "http://localhost:3000"),
+    #("host", "localhost:4000"),
+  ])
+  |> should.equal(403)
+  posted_with([#("origin", "null"), #("host", "localhost:4000")])
+  |> should.equal(403)
+}
+
+pub fn this_origin_and_non_browsers_can_write_test() {
+  // 404 is the fallback, so the request got through.
+  posted_with([#("sec-fetch-site", "same-origin")]) |> should.equal(404)
+  posted_with([#("sec-fetch-site", "none")]) |> should.equal(404)
+  posted_with([
+    #("origin", "http://localhost:4000"),
+    #("host", "localhost:4000"),
+  ])
+  |> should.equal(404)
+  posted_with([]) |> should.equal(404)
+}
+
+pub fn another_origin_can_still_read_test() {
+  let req =
+    request_to(http.Get, "/anything")
+    |> request.set_header("sec-fetch-site", "cross-site")
+  ssr_shell.respond([], req, [], not_found).status |> should.equal(404)
+}
