@@ -36,6 +36,22 @@ pub type SortOrder {
   PriorityOrder
 }
 
+/// The forms that have inputs which a message can be shown under.
+pub type FormId {
+  AddTaskForm
+  EditTaskForm(id: Int)
+  AddProjectForm
+}
+
+/// What a refused form shows under its inputs. `values` are what was typed, which only the server fills in, because it renders the page again and the browser otherwise still holds them.
+pub type FormErrors {
+  FormErrors(
+    form: FormId,
+    values: List(#(String, String)),
+    errors: List(#(String, String)),
+  )
+}
+
 pub type Model {
   Model(
     todos: List(Todo),
@@ -48,6 +64,7 @@ pub type Model {
     draft: String,
     busy: Bool,
     error: Option(String),
+    field_errors: Option(FormErrors),
     selected_project: Option(Int),
     search: String,
     status_filter: StatusFilter,
@@ -62,6 +79,8 @@ pub fn no_motion() -> Motion(Todo) {
 
 pub type Message {
   UserTypedTitle(String)
+  /// The person changed an input that was showing an error.
+  UserEditedField(form: FormId, name: String)
   // Form submissions carry their fields as name/value pairs on both paths: with JavaScript `on_submit` supplies them from `FormData`, without it the browser posts them url-encoded and the server parses the same shape.
   UserSubmittedAddForm(List(#(String, String)))
   UserSubmittedToggleForm(List(#(String, String)))
@@ -105,12 +124,133 @@ pub fn initial_model() -> Model {
     draft: "",
     busy: False,
     error: None,
+    field_errors: None,
     selected_project: None,
     search: "",
     status_filter: AllTasks,
     sort_order: ManualOrder,
     motion: no_motion(),
   )
+}
+
+/// The form that edits the task named by the submitted `id` field.
+pub fn edit_form_id(fields: List(#(String, String))) -> Option(FormId) {
+  list.key_find(fields, forms.id_field)
+  |> result.try(int.parse)
+  |> result.map(EditTaskForm)
+  |> option.from_result
+}
+
+/// Show why a form was refused: under the inputs that can be seen, and otherwise in the banner, which is where problems with hidden fields go.
+pub fn refuse(
+  model: Model,
+  form: Option(FormId),
+  values: List(#(String, String)),
+  errors: List(#(String, String)),
+) -> Model {
+  let visible = [
+    forms.title_field,
+    forms.notes_field,
+    forms.priority_field,
+    forms.due_field,
+    forms.name_field,
+  ]
+  let #(shown, hidden) =
+    list.partition(errors, fn(error) {
+      option.is_some(form) && list.contains(visible, error.0)
+    })
+  Model(
+    ..model,
+    field_errors: case form, shown {
+      Some(form), [_, ..] -> Some(FormErrors(form:, values:, errors: shown))
+      _, _ -> None
+    },
+    error: list.first(hidden)
+      |> result.map(fn(error) { error.1 })
+      |> option.from_result,
+  )
+}
+
+/// Stop showing the error for 1 input, keeping the rest.
+pub fn clear_field_error(model: Model, form: FormId, name: String) -> Model {
+  case model.field_errors {
+    Some(refused) if refused.form == form -> {
+      let errors = list.filter(refused.errors, fn(error) { error.0 != name })
+      Model(..model, field_errors: Some(FormErrors(..refused, errors:)))
+    }
+    _ -> model
+  }
+}
+
+fn field_error(model: Model, form: FormId, name: String) -> Option(String) {
+  case model.field_errors {
+    Some(refused) if refused.form == form ->
+      list.key_find(refused.errors, name) |> option.from_result
+    _ -> None
+  }
+}
+
+/// What the person had typed into an input of a refused form, or else `fallback`.
+fn typed(model: Model, form: FormId, name: String, fallback: String) -> String {
+  case model.field_errors {
+    Some(refused) if refused.form == form ->
+      result.unwrap(list.key_find(refused.values, name), fallback)
+    _ -> fallback
+  }
+}
+
+fn error_id(form: FormId, name: String) -> String {
+  case form {
+    AddTaskForm -> "add-task-" <> name
+    EditTaskForm(id) -> "edit-task-" <> int.to_string(id) <> "-" <> name
+    AddProjectForm -> "add-project-" <> name
+  }
+  <> "-error"
+}
+
+/// The attributes that mark an input as refused and tie it to its message.
+fn invalid_attributes(
+  model: Model,
+  form: FormId,
+  name: String,
+) -> List(attribute.Attribute(Message)) {
+  case field_error(model, form, name) {
+    None -> []
+    Some(_) -> [
+      attribute.aria_invalid("true"),
+      attribute.aria_describedby(error_id(form, name)),
+    ]
+  }
+}
+
+/// `invalid_attributes`, and a handler that clears the message once the input changes.
+fn error_attributes(
+  model: Model,
+  form: FormId,
+  name: String,
+) -> List(attribute.Attribute(Message)) {
+  case field_error(model, form, name) {
+    None -> []
+    Some(_) -> [
+      event.on_input(fn(_) { UserEditedField(form, name) }),
+      ..invalid_attributes(model, form, name)
+    ]
+  }
+}
+
+fn view_field_error(
+  model: Model,
+  form: FormId,
+  name: String,
+) -> Element(Message) {
+  case field_error(model, form, name) {
+    None -> none()
+    Some(message) ->
+      html.small(
+        [attribute.class("field-error"), attribute.id(error_id(form, name))],
+        [html.text(message)],
+      )
+  }
 }
 
 pub fn model_with_board(board: Board, today: String) -> Model {
@@ -180,14 +320,21 @@ pub fn view(model: Model) -> Element(Message) {
             attribute.type_("text"),
             attribute.name(forms.title_field),
             attribute.placeholder("What needs doing?"),
-            attribute.value(model.draft),
+            attribute.value(typed(
+              model,
+              AddTaskForm,
+              forms.title_field,
+              model.draft,
+            )),
             event.on_input(UserTypedTitle),
+            ..invalid_attributes(model, AddTaskForm, forms.title_field)
           ]),
           html.button(
             [attribute.type_("submit"), attribute.disabled(model.busy)],
             [html.text("Add task")],
           ),
         ]),
+        view_field_error(model, AddTaskForm, forms.title_field),
         html.div([attribute.class("add-form__options")], [
           html.label([], [
             html.text("Project "),
@@ -200,7 +347,14 @@ pub fn view(model: Model) -> Element(Message) {
             html.text("Priority "),
             html.select(
               [attribute.name(forms.priority_field)],
-              priority_options(Medium),
+              priority_options(
+                shared.priority_or_medium(typed(
+                  model,
+                  AddTaskForm,
+                  forms.priority_field,
+                  "",
+                )),
+              ),
             ),
           ]),
           html.label([], [
@@ -208,7 +362,15 @@ pub fn view(model: Model) -> Element(Message) {
             html.input([
               attribute.type_("date"),
               attribute.name(forms.due_field),
+              ..case typed(model, AddTaskForm, forms.due_field, "") {
+                "" -> error_attributes(model, AddTaskForm, forms.due_field)
+                value -> [
+                  attribute.default_value(value),
+                  ..error_attributes(model, AddTaskForm, forms.due_field)
+                ]
+              }
             ]),
+            view_field_error(model, AddTaskForm, forms.due_field),
           ]),
           html.label([], [
             html.text("Notes "),
@@ -216,6 +378,10 @@ pub fn view(model: Model) -> Element(Message) {
               attribute.type_("text"),
               attribute.name(forms.notes_field),
               attribute.placeholder("Notes (optional)"),
+              ..case typed(model, AddTaskForm, forms.notes_field, "") {
+                "" -> []
+                value -> [attribute.default_value(value)]
+              }
             ]),
           ]),
         ]),
@@ -325,7 +491,10 @@ fn labelled_option(
 }
 
 fn project_options(model: Model) -> List(Element(Message)) {
-  let default = default_project_id(model)
+  let default =
+    typed(model, AddTaskForm, forms.project_id_field, "")
+    |> int.parse
+    |> result.unwrap(default_project_id(model))
   list.map(model.projects, fn(project) {
     labelled_option(
       int.to_string(project.id),
@@ -345,9 +514,12 @@ fn priority_label(priority: Priority) -> String {
 
 fn priority_options(selected: Priority) -> List(Element(Message)) {
   list.map([Low, Medium, High], fn(priority) {
-    labelled_option(
-      shared.priority_to_string(priority),
-      priority == selected,
+    // A default, so that a later render does not undo what was picked.
+    html.option(
+      [
+        attribute.value(shared.priority_to_string(priority)),
+        attribute.default_selected(priority == selected),
+      ],
       priority_label(priority),
     )
   })
@@ -433,11 +605,13 @@ fn view_projects(model: Model) -> Element(Message) {
           attribute.name(forms.name_field),
           attribute.placeholder("New project name"),
           attribute.aria_label("New project name"),
+          ..error_attributes(model, AddProjectForm, forms.name_field)
         ]),
         html.button(
           [attribute.type_("submit"), attribute.disabled(model.busy)],
           [html.text("Add project")],
         ),
+        view_field_error(model, AddProjectForm, forms.name_field),
       ],
     ),
   ])
@@ -782,8 +956,14 @@ fn is_overdue(task: Todo, today: String) -> Bool {
   }
 }
 
-fn view_edit_form(busy: Bool, task: Todo) -> Element(Message) {
-  html.details([attribute.class("todo__edit")], [
+fn view_edit_form(model: Model, busy: Bool, task: Todo) -> Element(Message) {
+  let form = EditTaskForm(task.id)
+  // A refused edit is rendered open, so that its message can be seen.
+  let open = case model.field_errors {
+    Some(refused) if refused.form == form -> [attribute.attribute("open", "")]
+    _ -> []
+  }
+  html.details([attribute.class("todo__edit"), ..open], [
     html.summary([], [html.text("Edit")]),
     html.form(
       [
@@ -801,24 +981,40 @@ fn view_edit_form(busy: Bool, task: Todo) -> Element(Message) {
         html.input([
           attribute.type_("text"),
           attribute.name(forms.title_field),
-          attribute.value(task.title),
+          attribute.default_value(typed(
+            model,
+            form,
+            forms.title_field,
+            task.title,
+          )),
           attribute.aria_label("Title for “" <> task.title <> "”"),
           attribute.disabled(busy),
+          ..error_attributes(model, form, forms.title_field)
         ]),
-        html.textarea(
+        view_field_error(model, form, forms.title_field),
+        // Not `html.textarea`, which controls the value, so that a later render would undo what was typed.
+        element.element(
+          "textarea",
           [
             attribute.name(forms.notes_field),
             attribute.rows(3),
             attribute.placeholder("Notes (optional)"),
             attribute.disabled(busy),
           ],
-          task.notes,
+          [element.text(typed(model, form, forms.notes_field, task.notes))],
         ),
         html.label([], [
           html.text("Priority "),
           html.select(
             [attribute.name(forms.priority_field), attribute.disabled(busy)],
-            priority_options(task.priority),
+            priority_options(
+              shared.priority_or_medium(typed(
+                model,
+                form,
+                forms.priority_field,
+                shared.priority_to_string(task.priority),
+              )),
+            ),
           ),
         ]),
         html.label([], [
@@ -826,9 +1022,16 @@ fn view_edit_form(busy: Bool, task: Todo) -> Element(Message) {
           html.input([
             attribute.type_("date"),
             attribute.name(forms.due_field),
-            attribute.value(option.unwrap(task.due, "")),
+            attribute.default_value(typed(
+              model,
+              form,
+              forms.due_field,
+              option.unwrap(task.due, ""),
+            )),
             attribute.disabled(busy),
+            ..error_attributes(model, form, forms.due_field)
           ]),
+          view_field_error(model, form, forms.due_field),
         ]),
         html.button([attribute.type_("submit"), attribute.disabled(busy)], [
           html.text("Save"),
@@ -897,7 +1100,7 @@ fn view_todo(
         due_badge,
         project_badge,
       ]),
-      view_edit_form(busy, task),
+      view_edit_form(model, busy, task),
     ]),
     html.div([attribute.class("todo__actions")], [
       html.form(
@@ -945,7 +1148,8 @@ fn view_todo(
 
 pub fn model_to_json(model: Model) -> Json {
   json.object([
-    #("version", json.int(2)),
+    #("version", json.int(3)),
+    #("field_errors", json.nullable(model.field_errors, form_errors_to_json)),
     #("revision", json.int(model.revision)),
     #("todos", json.array(model.todos, shared.todo_to_json)),
     #("projects", json.array(model.projects, shared.project_to_json)),
@@ -956,10 +1160,54 @@ pub fn model_to_json(model: Model) -> Json {
   ])
 }
 
+fn pairs_to_json(pairs: List(#(String, String))) -> Json {
+  json.array(pairs, fn(pair) { json.array([pair.0, pair.1], json.string) })
+}
+
+fn pairs_decoder() -> Decoder(List(#(String, String))) {
+  decode.list({
+    use name <- decode.field(0, decode.string)
+    use value <- decode.field(1, decode.string)
+    decode.success(#(name, value))
+  })
+}
+
+fn form_errors_to_json(refused: FormErrors) -> Json {
+  let #(form, id) = case refused.form {
+    AddTaskForm -> #("add_task", 0)
+    EditTaskForm(id) -> #("edit_task", id)
+    AddProjectForm -> #("add_project", 0)
+  }
+  json.object([
+    #("form", json.string(form)),
+    #("id", json.int(id)),
+    #("values", pairs_to_json(refused.values)),
+    #("errors", pairs_to_json(refused.errors)),
+  ])
+}
+
+fn form_errors_decoder() -> Decoder(FormErrors) {
+  use name <- decode.field("form", decode.string)
+  use id <- decode.field("id", decode.int)
+  use values <- decode.field("values", pairs_decoder())
+  use errors <- decode.field("errors", pairs_decoder())
+  let decoded = fn(form) { decode.success(FormErrors(form:, values:, errors:)) }
+  case name {
+    "add_task" -> decoded(AddTaskForm)
+    "edit_task" -> decoded(EditTaskForm(id))
+    "add_project" -> decoded(AddProjectForm)
+    _ -> decode.failure(FormErrors(AddTaskForm, [], []), "FormId")
+  }
+}
+
 pub fn model_decoder() -> Decoder(Model) {
   use version <- decode.field("version", decode.int)
   case version {
-    2 -> {
+    3 -> {
+      use field_errors <- decode.field(
+        "field_errors",
+        decode.optional(form_errors_decoder()),
+      )
       use revision <- decode.field("revision", decode.int)
       use todos <- decode.field("todos", decode.list(shared.todo_decoder()))
       use projects <- decode.field(
@@ -979,6 +1227,7 @@ pub fn model_decoder() -> Decoder(Model) {
         draft:,
         busy:,
         error:,
+        field_errors:,
         selected_project: None,
         search: "",
         status_filter: AllTasks,

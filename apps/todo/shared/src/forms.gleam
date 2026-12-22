@@ -27,20 +27,25 @@ pub const id_field = "id"
 
 pub const index_field = "index"
 
-/// Run a schema over submitted fields, giving either the request or the message for the first field that was refused.
+/// Run a schema over submitted fields, giving either the request or a message for each field that was refused, in the order of the schema.
 pub fn read(
   schema: Schema(request),
   fields: List(#(String, String)),
-) -> Result(request, String) {
+) -> Result(request, List(#(String, String))) {
   case form.new(schema) |> form.add_values(fields) |> form.run {
     Ok(request) -> Ok(request)
     Error(refused) ->
-      // Errors are collected newest first, so the last one belongs to the first field.
-      case list.last(form.all_errors(refused)) {
-        Ok(#(_, [form.CustomError(message), ..])) -> Error(message)
-        Ok(#(name, [error, ..])) -> Error(name <> " " <> form.en_gb(error))
-        _ -> Error("The form could not be read.")
-      }
+      // Errors are collected newest first, so they are reversed into the order of the fields.
+      form.all_errors(refused)
+      |> list.reverse
+      |> list.filter_map(fn(entry) {
+        case entry {
+          #(name, [form.CustomError(message), ..]) -> Ok(#(name, message))
+          #(name, [error, ..]) -> Ok(#(name, name <> " " <> form.en_gb(error)))
+          #(_, []) -> Error(Nil)
+        }
+      })
+      |> Error
   }
 }
 

@@ -218,3 +218,10 @@ This log records issues that were encountered while the Gleam, Lustre, Mist, and
 - **Evidence:** `html.script` in Lustre emits its content unescaped, and `json.to_string` leaves `<` as written, so model text containing `</script>` closed the hydration script and the text after it was run by the browser. `ssr_shell` now writes every `<` in the model JSON as `\u003c`. A test in **packages/ssr_shell** covers a hostile string.
 - **Impact:** A saved task title could run a script in the browser of everyone who loaded the page.
 - **Suggested fix:** The `html.script` documentation should warn that untrusted data must be escaped, or a helper for embedding JSON should be provided.
+
+## 32. `html.textarea` always controls its value
+
+- **Status:** worked around in this repository
+- **Evidence:** `html.textarea` sets the `value` property from its content, so every later render put the old text back over what had been typed. The same happens with `attribute.value` and `attribute.selected`. In the todo app, the first key pressed after a refused edit was lost. The edit form now uses `attribute.default_value`, `attribute.default_selected`, and `element.element("textarea", ...)` with a text child, and the fix was verified in a browser.
+- **Impact:** A form that looks uncontrolled loses input whenever anything else on the page changes, such as a pushed board.
+- **Suggested fix:** Lustre should offer an uncontrolled `textarea`, or its documentation should say that the content is controlled.

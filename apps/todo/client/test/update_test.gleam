@@ -6,6 +6,7 @@ import listkit.{Slot}
 import page.{
   type Message, type Model, BoardPushed, BoardReturned, DragMeasured, Model,
   PointerMoved, PointerReleased, UserSubmittedAddForm, UserSubmittedToggleForm,
+  UserTypedTitle,
 }
 import remote
 import shared.{type Board, Board, Medium, Project, Todo}
@@ -111,6 +112,13 @@ pub fn an_older_push_is_ignored_test() {
   |> should.equal(["first", "renamed elsewhere"])
 }
 
+fn title_errors(model: Model) -> List(#(String, String)) {
+  case model.field_errors {
+    Some(refused) -> refused.errors
+    None -> []
+  }
+}
+
 pub fn a_blank_title_field_falls_back_to_the_draft_test() {
   let typed = Model(..model(), draft: "from the draft")
   let fields = [
@@ -123,7 +131,12 @@ pub fn a_blank_title_field_falls_back_to_the_draft_test() {
   send(typed, [UserSubmittedAddForm(fields)]).busy |> should.be_true
   let refused = send(model(), [UserSubmittedAddForm(fields)])
   refused.busy |> should.be_false
-  refused.error |> should.equal(Some(shared.empty_title_message))
+  title_errors(refused)
+  |> should.equal([#("title", shared.empty_title_message)])
+  // Typing in the input clears its message.
+  send(refused, [UserTypedTitle("a")])
+  |> title_errors
+  |> should.equal([])
 }
 
 pub fn a_second_submit_waits_for_the_first_test() {

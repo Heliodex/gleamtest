@@ -1,14 +1,20 @@
 import gleam/erlang/process
+import gleam/http
+import gleam/http/request
 import gleam/option.{None, Some}
+import gleam/string
 import gleeunit
 import gleeunit/should
 import glite
 import glite/config
+import page
+import server
 import shared.{
   type Board, type Project, type Todo as TodoType, Board, High, Medium, Project,
   Todo,
 }
 import simplifile
+import ssr_shell
 import todo_store
 
 pub fn main() -> Nil {
@@ -356,4 +362,25 @@ pub fn subscribers_get_the_current_board_and_then_each_change_test() {
   let _ = todo_store.add_project(store, " ")
   process.receive(boards, 100) |> should.be_error
   todo_store.stop(store)
+}
+
+pub fn a_refused_form_post_shows_the_message_and_what_was_typed_test() {
+  let store = todo_store.start_at(":memory:")
+  let req =
+    request.new()
+    |> request.set_method(http.Post)
+    |> request.set_path(page.add_todo_path)
+  let response =
+    server.respond(store, "2026-01-01", req, [
+      #("title", " "),
+      #("project_id", "1"),
+      #("priority", "high"),
+      #("due", ""),
+      #("notes", "typed notes"),
+    ])
+
+  response.status |> should.equal(422)
+  let html = ssr_shell.body_text(response)
+  string.contains(html, "id=\"add-task-title-error\"") |> should.be_true
+  string.contains(html, "value=\"typed notes\"") |> should.be_true
 }

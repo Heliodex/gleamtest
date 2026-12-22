@@ -14,13 +14,14 @@ import listkit_client
 import lustre
 import lustre/effect.{type Effect}
 import page.{
-  type Message, type Model, AnimationFrame, BoardPushed, BoardReturned,
-  ClockTicked, DragMeasured, Model, NudgeMeasured, PointerMoved, PointerReleased,
-  UserChangedSortOrder, UserChangedStatusFilter, UserNudgedHandle,
-  UserPressedHandle, UserSelectedProject, UserSubmittedAddForm,
-  UserSubmittedAddProjectForm, UserSubmittedDeleteForm,
-  UserSubmittedDeleteProjectForm, UserSubmittedEditForm, UserSubmittedMoveForm,
-  UserSubmittedToggleForm, UserTypedSearch, UserTypedTitle,
+  type FormId, type Message, type Model, AddProjectForm, AddTaskForm,
+  AnimationFrame, BoardPushed, BoardReturned, ClockTicked, DragMeasured, Model,
+  NudgeMeasured, PointerMoved, PointerReleased, UserChangedSortOrder,
+  UserChangedStatusFilter, UserEditedField, UserNudgedHandle, UserPressedHandle,
+  UserSelectedProject, UserSubmittedAddForm, UserSubmittedAddProjectForm,
+  UserSubmittedDeleteForm, UserSubmittedDeleteProjectForm, UserSubmittedEditForm,
+  UserSubmittedMoveForm, UserSubmittedToggleForm, UserTypedSearch,
+  UserTypedTitle,
 }
 import plinth/browser/document
 import plinth/browser/element
@@ -76,7 +77,19 @@ pub fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
 
 fn handle(model: Model, message: Message) -> #(Model, Effect(Message)) {
   case message {
-    UserTypedTitle(text) -> #(Model(..model, draft: text), effect.none())
+    UserTypedTitle(text) -> #(
+      page.clear_field_error(
+        Model(..model, draft: text),
+        AddTaskForm,
+        forms.title_field,
+      ),
+      effect.none(),
+    )
+
+    UserEditedField(form, name) -> #(
+      page.clear_field_error(model, form, name),
+      effect.none(),
+    )
 
     ClockTicked -> #(Model(..model, today: shared.today()), effect.none())
 
@@ -92,15 +105,28 @@ fn handle(model: Model, message: Message) -> #(Model, Effect(Message)) {
         "" -> list.key_set(fields, forms.title_field, model.draft)
         _ -> fields
       }
-      submit(model, forms.add_todo(), fields, call(shared.add_todo_func()))
+      submit(
+        model,
+        Some(AddTaskForm),
+        forms.add_todo(),
+        fields,
+        call(shared.add_todo_func()),
+      )
     }
 
     UserSubmittedEditForm(fields) ->
-      submit(model, forms.edit_todo(), fields, call(shared.edit_todo_func()))
+      submit(
+        model,
+        page.edit_form_id(fields),
+        forms.edit_todo(),
+        fields,
+        call(shared.edit_todo_func()),
+      )
 
     UserSubmittedAddProjectForm(fields) ->
       submit(
         model,
+        Some(AddProjectForm),
         forms.add_project(),
         fields,
         call(shared.add_project_func()),
@@ -109,6 +135,7 @@ fn handle(model: Model, message: Message) -> #(Model, Effect(Message)) {
     UserSubmittedDeleteProjectForm(fields) ->
       submit(
         model,
+        None,
         forms.delete_project(),
         fields,
         call(shared.delete_project_func()),
@@ -134,6 +161,7 @@ fn handle(model: Model, message: Message) -> #(Model, Effect(Message)) {
     UserSubmittedToggleForm(fields) ->
       submit(
         model,
+        None,
         forms.toggle_todo(),
         fields,
         call(shared.toggle_todo_func()),
@@ -142,13 +170,20 @@ fn handle(model: Model, message: Message) -> #(Model, Effect(Message)) {
     UserSubmittedDeleteForm(fields) ->
       submit(
         model,
+        None,
         forms.delete_todo(),
         fields,
         call(shared.delete_todo_func()),
       )
 
     UserSubmittedMoveForm(fields) ->
-      submit(model, forms.move_todo(), fields, call(shared.move_todo_func()))
+      submit(
+        model,
+        None,
+        forms.move_todo(),
+        fields,
+        call(shared.move_todo_func()),
+      )
 
     BoardReturned(Ok(board)) -> {
       let model =
@@ -250,21 +285,22 @@ fn handle(model: Model, message: Message) -> #(Model, Effect(Message)) {
 
 // FORMS -----------------------------------------------------------------------
 
-/// Read a submitted form with its schema and send the request, unless one is already in flight. A refused form shows its message.
+/// Read a submitted form with its schema and send the request, unless one is already in flight. A refused form shows its messages, under the inputs of `form` where there is one.
 fn submit(
   model: Model,
+  form: Option(FormId),
   schema: Schema(request),
   fields: List(#(String, String)),
   send: fn(request) -> Effect(Message),
 ) -> #(Model, Effect(Message)) {
   case model.busy, forms.read(schema, fields) {
     True, _ -> #(model, effect.none())
-    False, Error(message) -> #(
-      Model(..model, error: Some(message)),
+    False, Error(errors) -> #(
+      page.refuse(model, form, [], errors),
       effect.none(),
     )
     False, Ok(request) -> #(
-      Model(..model, busy: True, error: None),
+      Model(..model, busy: True, error: None, field_errors: None),
       send(request),
     )
   }

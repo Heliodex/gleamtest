@@ -553,3 +553,18 @@ button:disabled {
 		justify-content: flex-end;
 	}
 }
+
+.field-error {
+	display: block;
+	width: 100%;
+	color: var(--danger);
+	font-size: 0.85rem;
+}
+
+.project-add {
+	flex-wrap: wrap;
+}
+
+[aria-invalid="true"] {
+	border-color: var(--danger);
+}

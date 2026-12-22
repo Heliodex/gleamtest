@@ -113,6 +113,7 @@ pub fn page_model_round_trip_test() {
       motion: page.no_motion(),
       revision: 7,
       latest: None,
+      field_errors: None,
     )
 
   model
@@ -128,7 +129,7 @@ pub fn page_model_decoder_rejects_unknown_version_test() {
   model
   |> page.model_to_json
   |> json.to_string
-  |> string.replace("\"version\":2", "\"version\":3")
+  |> string.replace("\"version\":3", "\"version\":99")
   |> json.parse(page.model_decoder())
   |> should.be_error()
 }
@@ -337,23 +338,28 @@ pub fn form_schemas_build_requests_test() {
   )
 }
 
-pub fn form_schemas_refuse_with_the_first_message_test() {
+pub fn form_schemas_refuse_with_a_message_for_each_field_test() {
   forms.read(forms.add_todo(), [
     #("title", " "),
     #("project_id", "1"),
     #("due", "2027-02-29"),
   ])
-  |> should.equal(Error(shared.empty_title_message))
+  |> should.equal(
+    Error([
+      #("title", shared.empty_title_message),
+      #("due", shared.invalid_due_message),
+    ]),
+  )
 
   forms.read(forms.add_todo(), [
     #("title", "Report"),
     #("project_id", "1"),
     #("due", "2027-02-29"),
   ])
-  |> should.equal(Error(shared.invalid_due_message))
+  |> should.equal(Error([#("due", shared.invalid_due_message)]))
 
   forms.read(forms.add_project(), [])
-  |> should.equal(Error(shared.empty_project_name_message))
+  |> should.equal(Error([#("name", shared.empty_project_name_message)]))
 
   forms.read(forms.toggle_todo(), [#("id", "banana")])
   |> should.be_error
@@ -459,4 +465,46 @@ pub fn validate_due_refusal_test() {
   |> should.equal(Ok(#("Pay rent", None)))
   shared.check_todo_fields("Pay rent", Some("2028-02-29"))
   |> should.equal(Ok(#("Pay rent", Some("2028-02-29"))))
+}
+
+fn refused_edit() -> page.Model {
+  let board =
+    shared.Board(
+      todos: [task(3, "Old title", False)],
+      projects: [shared.Project(1, "Inbox")],
+      revision: 1,
+    )
+  page.refuse(
+    page.model_with_board(board, "2026-01-01"),
+    Some(page.EditTaskForm(3)),
+    [#("title", " "), #("notes", "kept notes")],
+    [#("title", shared.empty_title_message)],
+  )
+}
+
+pub fn a_refused_form_shows_its_message_by_the_input_test() {
+  let html = page.view(refused_edit()) |> element.to_string
+  string.contains(html, "id=\"edit-task-3-title-error\"") |> should.be_true
+  string.contains(html, "aria-describedby=\"edit-task-3-title-error\"")
+  |> should.be_true
+  // The edit is open, what was typed is still there, and there is no banner.
+  string.contains(html, "<details class=\"todo__edit\" open")
+  |> should.be_true
+  string.contains(html, "kept notes") |> should.be_true
+  string.contains(html, "class=\"error\"") |> should.be_false
+}
+
+pub fn a_refused_form_survives_hydration_test() {
+  let model = refused_edit()
+  page.model_to_json(model)
+  |> json.to_string
+  |> json.parse(page.model_decoder())
+  |> should.equal(Ok(model))
+}
+
+pub fn a_problem_with_a_hidden_field_goes_in_the_banner_test() {
+  let model =
+    page.refuse(page.initial_model(), None, [], [#("id", "id is not a number")])
+  model.field_errors |> should.equal(None)
+  model.error |> should.equal(Some("id is not a number"))
 }

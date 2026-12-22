@@ -6,7 +6,7 @@ import gleam/http/request.{type Request}
 import gleam/http/response
 import gleam/io
 import gleam/json
-import gleam/option
+import gleam/option.{type Option}
 import gleam/otp/actor
 import gleam/otp/static_supervisor
 import gleam/result
@@ -49,7 +49,7 @@ fn to_result_message(
 
 /// Why a form submission was not saved: the shared rules refused its fields, or the store failed.
 type FormFailure {
-  Rejected(String)
+  Rejected(List(#(String, String)))
   StoreFailed(String)
 }
 
@@ -60,24 +60,25 @@ fn form_store(
   result.map_error(to_result_message(outcome), StoreFailed)
 }
 
-/// The no-JavaScript path for all forms: parse the posted fields, apply the same shared rules and store operation the RPC callback uses, and re-render the whole page with the resulting board. With JavaScript the submits are intercepted client-side and this handler is never hit. A refused submission is answered with status 422 and the page again, showing the refusal message, so the person sees why nothing changed. A failed store operation is answered with status 500.
+/// The no-JavaScript path for all forms: parse the posted fields, apply the same shared rules and store operation the RPC callback uses, and re-render the whole page with the resulting board. With JavaScript the submits are intercepted client-side and this handler is never hit. A refused submission is answered with status 422 and the page again, showing each refusal message by its input, with what was typed, so the person sees why nothing changed. A failed store operation is answered with status 500.
 fn handle_todo_form(
   store: Store,
   req: Request(body),
   fields: List(#(String, String)),
   today: String,
+  form: Option(page.FormId),
   action: fn(List(#(String, String))) -> Result(shared.Board, FormFailure),
 ) {
   ssr_shell.form_response(req, fields, fn(_, fields) {
     case action(fields) {
       Ok(board) ->
         ssr_shell.Page(page_shell(page.model_with_board(board, today)))
-      Error(Rejected(message)) ->
+      Error(Rejected(errors)) ->
         case todo_store.snapshot(store) {
           Ok(board) ->
             ssr_shell.Failure(422, [#("Content-Type", "text/html")], {
               let model = page.model_with_board(board, today)
-              page_shell(page.Model(..model, error: option.Some(message)))
+              page_shell(page.refuse(model, form, fields, errors))
             })
           Error(snapshot_error) ->
             ssr_shell.Failure(500, [], "Failed to save: " <> snapshot_error)
@@ -93,11 +94,12 @@ fn post(
   store: Store,
   today: String,
   path: String,
+  form: fn(List(#(String, String))) -> Option(page.FormId),
   schema: Schema(request),
   save: fn(request) -> todo_store.BoardResult,
 ) -> ssr_shell.Route(body) {
   ssr_shell.form_route("POST", path, fn(req, _, fields) {
-    handle_todo_form(store, req, fields, today, fn(fields) {
+    handle_todo_form(store, req, fields, today, form(fields), fn(fields) {
       use request <- result.try(result.map_error(
         forms.read(schema, fields),
         Rejected,
@@ -105,6 +107,11 @@ fn post(
       form_store(save(request))
     })
   })
+}
+
+/// The form of a route whose inputs are all hidden.
+fn no_form(_fields: List(#(String, String))) -> Option(page.FormId) {
+  option.None
 }
 
 fn app_routes(store: Store, today: String) -> List(ssr_shell.Route(body)) {
@@ -125,42 +132,77 @@ fn app_routes(store: Store, today: String) -> List(ssr_shell.Route(body)) {
           )
       }
     }),
-    post(store, today, page.add_todo_path, forms.add_todo(), fn(request) {
-      todo_store.add_todo(
-        store,
-        request.title,
-        request.project_id,
-        request.priority,
-        request.due,
-        request.notes,
-      )
-    }),
-    post(store, today, page.edit_todo_path, forms.edit_todo(), fn(request) {
-      todo_store.edit_todo(
-        store,
-        request.id,
-        request.title,
-        request.notes,
-        request.priority,
-        request.due,
-      )
-    }),
-    post(store, today, page.toggle_todo_path, forms.toggle_todo(), fn(request) {
-      todo_store.toggle_todo(store, request.id)
-    }),
-    post(store, today, page.delete_todo_path, forms.delete_todo(), fn(request) {
-      todo_store.delete_todo(store, request.id)
-    }),
-    post(store, today, page.move_todo_path, forms.move_todo(), fn(request) {
-      todo_store.move_todo(store, request.id, request.index)
-    }),
-    post(store, today, page.add_project_path, forms.add_project(), fn(request) {
-      todo_store.add_project(store, request.name)
-    }),
+    post(
+      store,
+      today,
+      page.add_todo_path,
+      fn(_) { option.Some(page.AddTaskForm) },
+      forms.add_todo(),
+      fn(request) {
+        todo_store.add_todo(
+          store,
+          request.title,
+          request.project_id,
+          request.priority,
+          request.due,
+          request.notes,
+        )
+      },
+    ),
+    post(
+      store,
+      today,
+      page.edit_todo_path,
+      page.edit_form_id,
+      forms.edit_todo(),
+      fn(request) {
+        todo_store.edit_todo(
+          store,
+          request.id,
+          request.title,
+          request.notes,
+          request.priority,
+          request.due,
+        )
+      },
+    ),
+    post(
+      store,
+      today,
+      page.toggle_todo_path,
+      no_form,
+      forms.toggle_todo(),
+      fn(request) { todo_store.toggle_todo(store, request.id) },
+    ),
+    post(
+      store,
+      today,
+      page.delete_todo_path,
+      no_form,
+      forms.delete_todo(),
+      fn(request) { todo_store.delete_todo(store, request.id) },
+    ),
+    post(
+      store,
+      today,
+      page.move_todo_path,
+      no_form,
+      forms.move_todo(),
+      fn(request) { todo_store.move_todo(store, request.id, request.index) },
+    ),
+    post(
+      store,
+      today,
+      page.add_project_path,
+      fn(_) { option.Some(page.AddProjectForm) },
+      forms.add_project(),
+      fn(request) { todo_store.add_project(store, request.name) },
+    ),
     post(
       store,
       today,
       page.delete_project_path,
+      no_form,
       forms.delete_project(),
       fn(request) { todo_store.delete_project(store, request.id) },
     ),
