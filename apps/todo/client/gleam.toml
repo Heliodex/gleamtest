@@ -27,3 +27,7 @@ lustre_dev_tools = ">= 2.4.0 and < 3.0.0"
 [tools.lustre.build]
 minify = true
 no_html = true
+
+# Use the Bun on PATH instead of downloading the version that lustre_dev_tools pins.
+[tools.lustre.bin]
+bun = "system"

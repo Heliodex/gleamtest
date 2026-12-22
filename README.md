@@ -22,7 +22,7 @@ The script builds the client, starts the server at http://localhost:4000, and th
 ./apps/todo/prod.sh
 ```
 
-This builds a minified bundle of the client with `lustre_dev_tools`, then starts the server with `CLIENT_BUNDLE=1` so that the page loads it. The first build downloads Bun into **apps/todo/client/.lustre**. The development script serves the unbundled modules, as before.
+This builds a minified bundle of the client with `lustre_dev_tools`, then starts the server with `CLIENT_BUNDLE=1` so that the page loads it. The build needs `bun` on the PATH, and has been tested with Bun 1.5.0. The development script serves the unbundled modules, as before.
 
 ## Layout
 
